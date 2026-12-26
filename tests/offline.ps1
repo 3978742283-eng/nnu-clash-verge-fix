@@ -66,6 +66,13 @@ $jsFile=Join-Path $src 'NNU.js'
 $jsDigest=(Get-FileHash -LiteralPath $jsFile).Hash
 $main=[IO.File]::ReadAllText((Join-Path $src 'Run.ps1'))
 Assert-Case ($main.Contains($jsDigest) -and $main.Contains((Get-FileHash -LiteralPath (Join-Path $src 'Dns.ps1')).Hash)) 'package integrity pins'
+foreach ($launch in @(@('1-安装修复.cmd','Install'),@('2-双开检测.cmd','Check'),@('3-一键还原.cmd','Restore'))) {
+    $cmd=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $src) $launch[0]))
+    $entry=$cmd.IndexOf('set "entry=%~dp0src\Run.ps1"')
+    Assert-Case ($entry -ge 0 -and $entry -lt $cmd.IndexOf('pushd ') -and
+        $cmd.Contains('set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"') -and
+        $cmd.Contains('-File "%entry%" -Mode '+$launch[1])) ('Windows entry point '+$launch[1])
+}
 if (Get-Command node.exe -ErrorAction SilentlyContinue) {
     $jsPlan=(& node.exe "$PSScriptRoot\routes.test.js" --json | ConvertFrom-Json)
     Assert-Case ($LASTEXITCODE -eq 0 -and (Test-SameList $jsPlan @(Get-NnuRoutes))) 'JS and PowerShell plans agree'
@@ -199,6 +206,11 @@ dns:
     [IO.File]::WriteAllBytes($statePath,$copy)
     Uninstall-NnuFix
     Assert-Case (Test-Clean) 'restore after orphan recovery'
+    [IO.File]::WriteAllBytes($active,[byte[]]@())
+    Install-NnuFix
+    Uninstall-NnuFix
+    Assert-Case ((Get-Item -LiteralPath $active).Length -eq 0 -and -not $script:rule) 'zero byte template restored'
+    [IO.File]::WriteAllBytes($active,$normal)
     # Simulate an error after the atomic replace, before returning to the caller.
     $script:replaceBody=${function:Set-ProfileBytes}
     function Set-ProfileBytes([string]$Path,[string]$Before,[byte[]]$After) {

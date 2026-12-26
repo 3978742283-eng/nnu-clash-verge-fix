@@ -1,6 +1,7 @@
 @echo off
 setlocal DisableDelayedExpansion
 set "entry=%~dp0src\Run.ps1"
+set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 set "shell=%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe"
 if exist "%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe" set "shell=%SystemRoot%\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
 pushd "%SystemRoot%\System32"
