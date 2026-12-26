@@ -1,0 +1,12 @@
+*.log
+*.bak
+*.tmp
+*.previous
+*.zip
+*.yaml
+*.yml
+state.json
+profiles/
+.env
+.DS_Store
+Thumbs.db
