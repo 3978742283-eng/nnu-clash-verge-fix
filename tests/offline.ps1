@@ -8,6 +8,7 @@ $src=Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . "$src\Campus.ps1"
 . "$src\PacCheck.ps1"
 . "$src\Switch.ps1"
+. "$src\Preferences.ps1"
 . "$src\Fix.ps1"
 
 $script:testCount=0

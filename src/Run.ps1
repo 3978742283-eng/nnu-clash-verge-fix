@@ -22,8 +22,12 @@ try {
     . "$PSScriptRoot\Campus.ps1"
     . "$PSScriptRoot\PacCheck.ps1"
     . "$PSScriptRoot\Switch.ps1"
+    . "$PSScriptRoot\Preferences.ps1"
     . "$PSScriptRoot\Fix.ps1"
-    if ($Mode -eq 'OneClick') {. "$PSScriptRoot\OneClick.ps1"}
+    if ($Mode -eq 'OneClick') {
+        . "$PSScriptRoot\Service.ps1"
+        . "$PSScriptRoot\OneClick.ps1"
+    }
     if ($Mode -notin 'Check','Lookup') {
         $mutex=[Threading.Mutex]::new($false,'Global\NNU-Clash-Verge-Fix-v1')
         try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}

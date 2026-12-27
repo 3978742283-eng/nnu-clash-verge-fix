@@ -4,11 +4,18 @@
 
 ## 一键安装
 
-**[下载最新版 ZIP](https://github.com/3978742283-eng/nnu-clash-verge-fix/archive/refs/heads/main.zip) → 完整解压 → 双击 `0-一键安装.cmd`。** 无需按编号逐个运行其他脚本。
+**[下载最新版 ZIP](https://github.com/3978742283-eng/nnu-clash-verge-fix/archive/refs/heads/main.zip) → 完整解压 → 双击 `0-一键安装.cmd`。** 只运行这一个文件，无需先去 Clash 点开关。
 
-1. **安装前**　电脑需已装好 Windows 版 Clash Verge Rev 和南师大 EasyConnect。先断开校园 VPN，选好能单独访问 ChatGPT 和 Codex 的订阅。Clash 保持**规则模式、虚拟网卡和自动路由开启**，**系统代理总开关和系统代理守卫关闭**。初次使用先确认虚拟网卡能正常工作。如果已经安装本项目的选项 6，请保留它的 PAC 和开关。
-2. **安装中**　普通双击 0，无需右键选管理员。Clash 可以正在运行，也可以已退出。窗口会显示四步进度，安装时网络可能短暂重连。正常情况下，只在添加 OpenAI 专用 DNS 规则时需要确认 Windows 权限提示。
-3. **安装后**　看到「[4/4] 安装和检查通过」再登录 EasyConnect。以后照常登录或断开，保持 Clash 运行即可。无需手动点火焰图标，不用反复安装。双击 `2-双开检测.cmd` 可复查。
+1. **准备**　已安装 Windows 版 Clash Verge Rev 和南师大 EasyConnect，Clash 至少启动过一次，有已选中的可用订阅。先断开校园 VPN，Clash 开着或已退出都可以。
+2. **安装**　用当前桌面账号普通双击 0。程序会备份设置，自动重开 Clash，再核对实际路由和网络。期间网络可能短暂重连。按 Windows 提示确认 OpenAI 专用 DNS 规则。如缺少服务且符合下方条件，还会单独弹出官方服务安装授权。
+3. **使用**　看到「[4/4] 安装和检查通过」再登录 EasyConnect。之后保持 Clash 运行，照常连接或断开校园 VPN 即可。双击 `2-双开检测.cmd` 可以复查。
+
+| Clash 设置 | 双击 0 后 |
+| --- | --- |
+| 代理模式 | 规则，使用已选订阅的分流规则 |
+| 虚拟网卡（TUN） | 开启 |
+| 自动路由 | 开启 |
+| 系统代理 | 关闭 Clash 总开关和代理守卫。仅校园 VPN 连通时由切换程序临时启用 Windows 自动配置脚本（PAC） |
 
 | 使用场景 | 自动处理 |
 | --- | --- |
@@ -17,14 +24,21 @@
 | 断开校园 VPN | 自动撤下本工具的校园代理配置，新连接恢复原规则 |
 | 需要还原 | 断开校园 VPN，从托盘退出 Clash，双击 `3-一键还原.cmd`，完成后重开 Clash |
 
-一键安装会启用多订阅扩展、OpenAI 专用 DNS、校园网页分流和自动切换，效果对应 **1B + 6 + 9**。它不会安装旧版 33 域名 DNS 策略，不会安装 VPN 客户端、提供订阅或代为登录。请保留解压目录方便检测和还原。
+一键安装会配置上表各项，并启用 **1B + 6 + 9** 的多订阅扩展、OpenAI 专用 DNS、校园网页分流和自动切换。它不会安装旧版 33 域名 DNS 策略，不会安装 VPN 客户端、提供订阅或代为登录。请保留解压目录方便检测和还原。
 
 > **影响范围**　适用于常开 Clash 虚拟网卡的个人电脑。基础修复的 29 条专用路由与 OpenAI 解析策略独立于网页切换。解析策略影响本机所有使用系统 DNS 的用户和应用。长期关闭虚拟网卡、换用不兼容的地址池或卸载 Clash 前请先还原，避免相关域名无法解析。
+
+### 缺少 Clash 服务时
+
+- **服务已运行**　跳过补装，不更改现有服务。其他版本也可以继续检查配置兼容性。
+- **确认服务缺失**　仅支持 [Clash Verge Rev 2.6.0 官方 Windows x64 标准安装包](https://github.com/clash-verge-rev/clash-verge-rev/releases/tag/v2.6.0) 的默认目录 `%ProgramFiles%\Clash Verge`，且主程序、两个内核、服务程序及安装和卸载程序共 6 个文件的 SHA-256 必须全部匹配。工具不下载程序，只调用原装的服务安装器，由它申请 Windows 授权。[校验清单与实现](src/Service.ps1) · [Clash 调用方式](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.6.0/src-tauri/src/core/service.rs#L523-L555)
+- **其他情况**　版本、路径、文件不匹配，或服务停用、状态不明时，工具会停止并提示。请在 Clash Verge 自带的服务管理功能中安装或修复，确认服务正常后再双击 0。无需降级。
+- **服务归 Clash 管理**　补装的服务供全机使用。后续步骤失败或运行 3 还原时都保留该服务。如需移除，请使用 Clash Verge 的服务管理功能。
 
 ### 如果安装没有完成
 
 - **提示需要退出 Clash**　安装器会通过 [Windows 重启管理器](https://learn.microsoft.com/zh-cn/windows/win32/api/restartmanager/nf-restartmanager-rmshutdown)请求当前桌面唯一的 Clash 实例正常退出。若系统拒绝，请在 3 分钟内右键托盘图标点「退出」，原窗口会继续安装。自定义安装路径建议先打开 Clash 再运行 0。
-- **提示已有配置**　已有自定义全局扩展、启动脚本、系统代理、PAC、TUN 路由或冲突的 DNS 规则时，工具会保留原设置。请按提示核对，不要删除自己的配置。
+- **提示已有配置**　已开启 Clash 自己的系统代理时，工具会核对回环地址、实际监听端口和进程归属，等 Clash 正常退出释放代理后再继续。第三方代理、自定义 PAC、已占用的全局扩展或启动脚本、自定义 TUN 路由、冲突的 DNS 规则都会受到保护。请按提示核对，不要删除自己的配置。
 - **提示未通过检查或取消授权**　安装器会尝试撤回这次新增的设置。若出现「撤回未完成」，请保留备份，查看错误原因并核对当前状态。不要运行来历不明的重置网络脚本。
 - **Windows 阻止脚本**　先核实下载来源和脚本内容。ZIP 带有网络标记时，可查看 ZIP 文件「属性」中的「解除锁定」，然后重新解压。不要关闭安全防护或永久放宽 [PowerShell 执行策略](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)。受管理的电脑请咨询管理员。
 
@@ -48,11 +62,11 @@
 | 其他入口 | 用途 |
 | --- | --- |
 | `2-双开检测.cmd` | 只读检查扩展、地址池、运行时路由、DNS、匿名 HTTPS 和学校选路 |
-| `3-一键还原.cmd` | 撤回本工具安装的网页及 OpenAI 规则，恢复原扩展和匹配的虚拟路由 |
+| `3-一键还原.cmd` | 撤回本工具的网页与 OpenAI 规则，恢复原扩展、匹配的虚拟路由及 0 改过的 Clash 设置 |
 | `4-可选网页分流.cmd` | 先安装基础修复，再按需为下方列出的 33 个域名及其子域增加一条 DNS 规则 |
 | `5-撤回网页分流.cmd` | 仅移除选项 4 的网页 DNS 规则，保留 OpenAI 和虚拟路由修复 |
 | `6-规则自动分流.cmd` | 安装常开校园 PAC。若需要随 VPN 切换，请接着运行 9 |
-| `7-撤回自动分流.cmd` | 撤回选项 9 和 6，保留基础修复 |
+| `7-撤回自动分流.cmd` | 撤回选项 9 和 6，保留基础修复和 0 的参数备份。完整还原用 3 |
 | `8-查询网站分流.cmd` | 显示当前分流状态，启用 PAC 时查询网站走向，不访问目标网站 |
 | `9-随校园VPN切换.cmd` | 选项 6 后按需安装。只在校园网卡和学校路由就绪时启用校园例外 |
 | `10-撤回自动切换.cmd` | 仅撤回选项 9，恢复 6 的常开 PAC 模式 |
@@ -136,10 +150,10 @@ PAC 只决定应用先交给谁。仅使用 6 时，断开 EasyConnect 后校园
 ## 适用条件
 
 - 原始双开实测环境为 64 位 Windows 11、Clash Verge Rev 2.6.0、Mihomo 1.19.35、深信服 EasyConnect 7.6.7。依赖 Windows PowerShell 5.1 和系统自带的 `curl.exe`。普通用户无需安装 Node.js 或 Python。
-- 使用安装版 Clash Verge Rev 的默认数据目录、标准 `verge-mihomo` 内核和 Meta Tunnel 网卡。当前配置开启 DNS，使用 `fake-ip` 与 `198.18.0.1/16` 地址池，开启自动路由，且没有其他自定义路由或排除网段。
+- 使用安装版 Clash Verge Rev 的默认数据目录、标准 `verge-mihomo` 内核和 Meta Tunnel 网卡。开启虚拟网卡后的配置需启用 DNS，使用 `fake-ip` 和 `198.18.0.1/16` 地址池，且没有其他自定义路由或排除网段。0 会开启虚拟网卡和自动路由并在重启后验证。单独运行 1 或 1B 需先自行开启。
 - 目标扩展需为空白或默认模板。遇到自定义目标脚本、含糊的文件映射、冲突的 DNS 策略时，工具会停止。不要为了运行工具删除自己的配置。
 - **多订阅模式也有条件。** 全局脚本在加载时检查地址池和已有路由，跳过不符合条件的配置。订阅自己的扩展还可能进一步修改结果。切换后请用 2 核对。Windows DNS 规则会一直存在，切到其他地址池前请先还原。
-- 基础修复只处理这组 IPv4 虚拟路由和指定域名。选项 6 额外要求默认的 Clash PAC 模板、此前未启用系统代理、代理主机为 `127.0.0.1`，并使用 Windows 默认用户设置。其他学校、不同 VPN 策略、失效节点、网站风控或账号权限问题不保证适用。
+- 基础修复只处理这组 IPv4 虚拟路由和指定域名。选项 0 和 6 要求默认的 Clash PAC 模板、`127.0.0.1` 代理主机及 Windows 默认用户设置。单独运行 6 前还需关闭系统代理。其他学校、不同 VPN 策略、失效节点、网站风控或账号权限问题不保证适用。
 
 ## 怎样判断修好了
 
@@ -169,6 +183,8 @@ PAC 只决定应用先交给谁。仅使用 6 时，断开 EasyConnect 后校园
 
 先断开 EasyConnect。如运行过 0、6 或 9，请从托盘完全退出 Clash。双击 `3-一键还原.cmd` 后重开 Clash。已开启旧版网页 DNS 时，Windows 可能分别提示确认两次。单独撤回 4 请运行 5，单独撤回 9 请退出 Clash 后运行 10，撤回 6 和 9 请退出 Clash 后运行 7。若管理接口不可用，可从托盘完全退出 Clash 后重试还原。
 
+- 选项 0 只改 `config.yaml` 的 `mode`、`tun.auto-route` 以及 `verge.yaml` 的虚拟网卡、代理和分流设置。工具不直接改写自动生成的 `clash-verge.yaml`。即使看到 `config.yaml` 中的 `tun.enable` 为 false，也以 Clash 总开关和运行状态为准。
+- 0 需要调整原开关或模式时，会在 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\preferences-v1.json` 保存改动前的对应值、安装编号与校验信息。重复执行保留首次原值。完整还原请用新版 3，单独运行 7 或 10 只撤回对应的网页功能。若最初已开启 Clash 系统代理，运行 3 后重开 Clash 才会重新启用。
 - 选项 9 在选项 6 的基础上将 `enable_system_proxy` 设为关闭，绑定 `startup_script`。生成的程序、启动脚本、校验记录和当前状态在 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\Switch`。请保留到撤回完成。
 - 选项 6 仅更改当前用户 `verge.yaml` 中的 `enable_system_proxy`、`proxy_auto_config` 和 `pac_file_content`。备份 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\pac-v1.json` 只含原始 PAC 模板和校验信息。若脚本已被另行编辑，工具会保留文件并提示。
 
@@ -186,7 +202,7 @@ PAC 只决定应用先交给谁。仅使用 6 时，断开 EasyConnect 后校园
 
 Web of Science 断开后首次跳转报错，刷新后进入检索页。ScienceDirect 停留在验证页，仅核实了网络选路。已有 Cookie 可能让网页继续显示机构名，请结合实际连接判断。未测试全文下载。
 
-[一键安装器](src/OneClick.ps1)采用与单项入口相同的配置解析、备份和还原逻辑。[重启组件](src/Restart.cs)按进程号、创建时间、会话和已核对的程序路径限制操作目标，不使用强制关闭标志。已在 Windows 上用临时样例程序验证正常退出与重开，真实客户端做了只读预检。一键安装和授权取消采用隔离配置与模拟网络测试，保留原电脑已经运行的修复。
+[一键安装器](src/OneClick.ps1)采用与单项入口相同的配置解析、备份和还原逻辑。[重启组件](src/Restart.cs)按进程号、创建时间、会话和已核对的程序路径限制操作目标，不使用强制关闭标志。已在 Windows 上用临时样例程序验证正常退出与重开，真实客户端做了只读预检。一键安装、设置还原和授权取消采用隔离配置与模拟网络测试。已将 2.6.0 x64 官方标准发布包解包，与本机 6 个文件逐一比对。服务缺失、文件变化、授权取消、安装后未启动等场景用模拟服务测试，未在缺少服务的电脑上实装。
 
 开发者可在仓库根目录运行以下离线测试。
 
@@ -194,6 +210,7 @@ Web of Science 断开后首次跳转报错，刷新后进入检索页。ScienceD
 powershell.exe -NoProfile -File .\tests\offline.ps1
 powershell.exe -NoProfile -File .\tests\switch.ps1
 powershell.exe -NoProfile -File .\tests\oneclick.ps1
+powershell.exe -NoProfile -File .\tests\service.ps1
 node .\tests\routes.test.js
 node .\tests\pac.test.js
 ```

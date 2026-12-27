@@ -64,6 +64,7 @@ function Uninstall-NnuFix {
     $invalid=$false
     try {$b=Get-Backup} catch {$invalid=$true; $b=$null}
     if (-not $b) {
+        $null=Get-PreferenceRecord $null
         if (Test-NnuAutoRecord) {throw '基础安装记录缺失或不完整。请先断开校园 VPN、退出 Clash，运行 7 单独恢复 PAC。'}
         $removedWeb=Remove-OrphanDns 'Web'
         if ((Remove-OrphanDns) -or $removedWeb) {return}
@@ -72,6 +73,8 @@ function Uninstall-NnuFix {
         return
     }
     Assert-OfflineVpn
+    $preferences=Get-PreferenceRecord $b
+    if ($preferences.Text) {Assert-PreferenceStopped}
     # Verify both DNS owners before changing PAC, then remove web DNS before the base rule.
     $null=Get-ToolRule $b.Id
     $hasWeb=[bool](Get-ToolRule $b.Id 'Web')
@@ -83,6 +86,7 @@ function Uninstall-NnuFix {
     try {Reset-ManagedTun $b} catch {
         throw '订阅文件已还原。请退出 Clash Verge 再运行一次还原，以清理安装记录。'
     }
+    Restore-QuickPreferences $b
     Remove-Backup $b
     Write-Host '还原完成。可按原来的方式启动 Clash Verge。' -ForegroundColor Green
 }

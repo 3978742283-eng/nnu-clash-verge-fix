@@ -1,10 +1,10 @@
 ﻿# One transaction for the multi-profile extension, campus PAC and conditional switch.
-# Run as the interactive desktop user. Only the existing DNS installer requests elevation.
+# Keep desktop operations unelevated. DNS and the verified vendor service have separate UAC paths.
 function Assert-QuickDesktop {
     $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
     $identity=[Security.Principal.WindowsPrincipal]::new([Security.Principal.WindowsIdentity]::GetCurrent())
     if ($identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-        throw '请用当前桌面账号普通双击一键安装。DNS 步骤会单独申请权限。'
+        throw '请用当前桌面账号普通双击一键安装。需要权限的步骤会单独申请。'
     }
     if ($session -eq 0 -or (Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object {$_.SessionId -ne $session})) {
         throw '请在只有一位用户登录的 Windows 桌面运行。'
@@ -93,27 +93,69 @@ function Assert-QuickRunning([bool]$Installed) {
     Assert-LocalSession
     $live=Get-TunStatus
     if ($live.EcUp) {throw '校园 VPN 已连接，请断开后重试。'}
-    if ((Invoke-LocalCore).mode -ine 'rule') {throw '请将 Clash 切换到规则模式。'}
+    if ((Invoke-LocalCore).mode -ine 'rule') {throw 'Clash 内核尚未进入规则模式。'}
     if (-not (Test-RoutingMode $live $Installed)) {throw 'Clash 路由与预期不符，请检查虚拟网卡、自动路由和用户自定义网段。'}
     Assert-FakeIp $live.Index
     return $live
 }
-function Assert-QuickRendered([bool]$HasBase) {
+# Only allow a live proxy that can be attributed to the same Clash instance.
+# The installer never edits WinINet. A normal Clash exit must release the proxy.
+function Assert-QuickWindowsProxy($Cfg,[bool]$Managed) {
+    $sys=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction Stop
+    if ($sys.ProxyEnable -ne 1 -and -not $sys.AutoConfigURL) {return}
+    $denied='无法确认 Windows 当前代理由本次 Clash 管理，已保留其他代理或脚本。'
+    $client=Get-QuickClient
+    if (-not $client -or $Cfg.enable_system_proxy -cne 'true' -or
+        ($sys.ProxyEnable -eq 1 -and $sys.AutoConfigURL)) {throw $denied}
+    if ($Managed) {
+        $null=Get-CampusLive $appDir $campusList $pacState
+        return
+    }
+    if (-not $Cfg.stock) {throw $denied}
+    try {
+        if ($sys.AutoConfigURL) {
+            if ($Cfg.proxy_auto_config -cne 'true' -or
+                $sys.AutoConfigURL -cnotmatch '^http://127\.0\.0\.1:([1-9][0-9]{0,4})/commands/pac\z') {throw $denied}
+            $port=[int]$Matches[1]
+            if ($port -gt 65535) {throw $denied}
+            $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $port -LocalAddress '127.0.0.1' -ErrorAction Stop)
+            if ($listeners.Count -ne 1 -or $listeners[0].OwningProcess -ne $client.Id) {throw $denied}
+        } else {
+            if ($Cfg.proxy_auto_config -cne 'false' -or $sys.ProxyEnable -ne 1) {throw $denied}
+            $coreId=0
+            $core=Invoke-LocalCore -ServerProcessId ([ref]$coreId)
+            $port=[int]$core.'mixed-port'
+            if ($coreId -le 0 -or $port -lt 1 -or $port -gt 65535 -or $sys.ProxyServer -cne "127.0.0.1:$port") {throw $denied}
+            $listeners=@(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction Stop |
+                Where-Object {$_.LocalAddress -in '127.0.0.1','0.0.0.0','::'})
+            if (-not $listeners.Count -or @($listeners | Where-Object {$_.OwningProcess -ne $coreId}).Count) {throw $denied}
+        }
+    } catch {throw $denied}
+}
+function Assert-QuickRendered {
+    param([bool]$HasBase,[switch]$Pending)
     $file=Join-Path $appDir 'clash-verge.yaml'
-    if (-not [IO.File]::Exists($file)) {throw '请先启动 Clash，选中可用订阅，打开虚拟网卡和自动路由，再试一次。'}
+    if (-not [IO.File]::Exists($file)) {throw '请先启动 Clash，选中可用订阅，再试一次。'}
     Assert-PlainPath $file
-    Assert-RenderedPool
     $text=[IO.File]::ReadAllText($file)
     $mode=[regex]::Matches($text,'(?m)^mode:[ \t]*([^\r\n]*)')
     $tun=[regex]::Matches($text,'(?ms)^tun:[ \t]*\r?\n(.*?)(?=^[^\s-]|\z)')
-    if ($mode.Count -ne 1 -or $mode[0].Groups[1].Value.Trim() -ine 'rule' -or $tun.Count -ne 1) {
-        throw '请确认 Clash 已选「规则」模式并打开虚拟网卡。'
+    if ($mode.Count -ne 1 -or $mode[0].Groups[1].Value.Trim() -notin 'rule','global','direct' -or $tun.Count -ne 1) {
+        throw '不能识别 Clash 的规则模式或虚拟网卡配置。'
     }
+    if (-not $Pending -and $mode[0].Groups[1].Value.Trim() -ine 'rule') {throw '规则模式尚未生效。'}
     $body=$tun[0].Groups[1].Value
+    $off=$false
     foreach ($key in 'enable','auto-route') {
         $match=[regex]::Matches($body,'(?m)^  '+$key+':[ \t]*([^\r\n]*)')
-        if ($match.Count -ne 1 -or $match[0].Groups[1].Value.Trim() -cne 'true') {throw '请先开启虚拟网卡与自动路由。'}
+        if ($Pending -and $key -eq 'auto-route' -and -not $match.Count) {continue}
+        if ($match.Count -ne 1 -or $match[0].Groups[1].Value.Trim() -cnotin 'true','false') {throw '不能识别虚拟网卡或自动路由开关。'}
+        if ($match[0].Groups[1].Value.Trim() -ceq 'false') {
+            if (-not $Pending) {throw '虚拟网卡或自动路由尚未生效。'}
+            if ($key -eq 'enable') {$off=$true}
+        }
     }
+    Assert-RenderedPool -BeforeTun:$off
     $sets=[regex]::Matches($body,'(?m)^  ((?:inet[46]-)?route-(?:exclude-)?address(?:-set)?):[ \t]*([^\r\n]*)')
     $seen=@{}
     foreach ($set in $sets) {
@@ -144,7 +186,7 @@ function Get-QuickPlan {
     $original=[IO.File]::ReadAllBytes($path)
     $currentHash=Get-Sha256 $original
     if (-not $base -and $currentHash -ceq $jsDigest) {throw '已存在同样的全局扩展，但缺少此版本的安装记录。请沿用原工具，未重复安装。'}
-    Assert-QuickRendered ([bool]$base)
+    Assert-QuickRendered ([bool]$base) -Pending
     $hasDns=$false
     if ($base) {
         $null=Get-ActiveBinding $base
@@ -160,7 +202,7 @@ function Get-QuickPlan {
     $text=[IO.File]::ReadAllText($file,[Text.UTF8Encoding]::new($false,$true))
     $cfg=Get-CampusSettings $text
     $fields=Get-SwitchFields $text
-    if ($cfg.enable_tun_mode -cne 'true' -or -not $fields.GuardOff) {throw '请打开 Clash 虚拟网卡，关闭系统代理守卫。'}
+    $prefs=Get-QuickPreferences $base $auto $text
     $body=New-CampusPac $campusList
     $digest=Get-CampusDigest $body
     if ($auto) {
@@ -170,8 +212,8 @@ function Get-QuickPlan {
             $cfg.proxy_auto_config -cne 'true' -or $cfg.enable_system_proxy -cne $expected) {
             throw '现有校园 PAC、清单或代理开关已变。请保留自己的 Campus.txt 并核对原安装。'
         }
-    } elseif (-not $cfg.stock -or $cfg.enable_system_proxy -cne 'false' -or $cfg.proxy_auto_config -cne 'false') {
-        throw '请先关闭 Clash 系统代理并保留默认 PAC。不会覆盖其他代理或自定义 PAC。'
+    } elseif (-not $cfg.stock) {
+        throw 'Clash 已有自定义 PAC。保留现有脚本和代理设置。'
     }
     if ($switched) {
         $meta=Get-SwitchMeta $files
@@ -181,13 +223,9 @@ function Get-QuickPlan {
         if ([IO.File]::Exists($files.State)) {throw '存在未识别的切换状态文件，请先核对。'}
         $null=Get-SwitchInputs $files $switchSource
     }
-    if ($auto -and -not $switched -and (Get-QuickClient)) {
-        $sys=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
-        if ($sys.AutoConfigURL) {$null=Get-CampusLive $appDir $campusList $pacState}
-        else {Assert-CampusSystemProxy}
-    } else {Assert-CampusSystemProxy}
-    $key=@($binding.Profile,$currentHash,$base.Id,$auto,$switched,$hasDns,$digest) -join '|'
-    return [pscustomobject]@{Binding=$binding;Base=$base;Dns=$hasDns;Auto=$auto;Switch=$switched;Key=$key
+    Assert-QuickWindowsProxy $cfg $auto
+    $key=@($binding.Profile,$currentHash,$base.Id,$auto,$switched,$hasDns,$digest,$prefs.Key) -join '|'
+    return [pscustomobject]@{Binding=$binding;Base=$base;Dns=$hasDns;Auto=$auto;Switch=$switched;Prefs=$prefs;Key=$key
         Path=$path;Original=$original;Hash=$currentHash;Patch=$patch;Digest=$digest}
 }
 function Wait-QuickReady($Desktop) {
@@ -199,7 +237,7 @@ function Wait-QuickReady($Desktop) {
             if (-not (Get-QuickClient)) {throw '未找到 Clash Verge 进程。'}
             Assert-QuickProgram $Desktop.App
             if (-not (Test-RenderedRoutes)) {throw '全局扩展尚未生成 29 条专用路由。'}
-            Assert-RenderedPool
+            Assert-QuickRendered $true
             $now=Assert-QuickRunning $true
             $pac=Get-EffectiveCampusPac $appDir $campusList $pacState
             if (-not $pac.Original -or $pac.Port -ne $now.Port) {throw '未进入原规则模式。'}
@@ -218,6 +256,7 @@ function Confirm-QuickInstall($Desktop,$Plan,$Progress) {
     $null=Get-ActiveBinding $Backup
     Assert-EndpointHealth
     Assert-OfflineVpn
+    if ((Get-QuickServiceState) -cne 'Running') {throw '重启后未检测到运行中的 Clash 服务，请修复服务模式。'}
     if (-not $Plan.Dns) {
         Write-Host '正在添加 OpenAI 专用解析规则。Windows 会请求确认，该规则对本机所有用户生效。'
         $Progress.RequestedDns=$true
@@ -236,7 +275,7 @@ function Confirm-QuickInstall($Desktop,$Plan,$Progress) {
     Assert-OfflineVpn
     Assert-SameProfile $Plan.Binding
     $final=Get-QuickPlan
-    if (-not $final.Switch -or -not $final.Dns -or $final.Base.Id -cne $Backup.Id -or $final.Digest -cne $Plan.Digest) {
+    if ($final.Prefs.Needed -or -not $final.Switch -or -not $final.Dns -or $final.Base.Id -cne $Backup.Id -or $final.Digest -cne $Plan.Digest) {
         throw '安装结束时设置发生变化。'
     }
 }
@@ -251,6 +290,7 @@ function Write-QuickSettings($Plan,$Progress) {
     }
     Assert-SameProfile $Plan.Binding
     $null=Get-ActiveBinding $Progress.Backup
+    Write-QuickPreferences $Plan $Progress
     if (-not $Plan.Auto) {
         Assert-OfflineVpn
         $Progress.AddedAuto=$true
@@ -261,7 +301,7 @@ function Write-QuickSettings($Plan,$Progress) {
         Set-CampusSwitch $appDir $campusList $pacState $switchSource 6>$null
     }
     $after=Get-QuickPlan
-    if (-not $after.Switch -or $after.Base.Id -cne $Progress.Backup.Id -or $after.Digest -cne $Plan.Digest) {
+    if ($after.Prefs.Needed -or -not $after.Switch -or $after.Base.Id -cne $Progress.Backup.Id -or $after.Digest -cne $Plan.Digest) {
         throw '写入期间配置发生变化。'
     }
 }
@@ -272,7 +312,7 @@ function Undo-QuickChanges($Desktop,$Progress) {
     if ($Progress.RequestedDns -and (Get-ToolRule $owner.Id)) {
         Set-ToolDns $owner.Id $false
     }
-    if (-not ($Progress.AddedBase -or $Progress.AddedAuto -or $Progress.AddedSwitch)) {return}
+    if (-not ($Progress.AddedBase -or $Progress.AddedAuto -or $Progress.AddedSwitch -or $Progress.Preferences)) {return}
     if (Get-QuickClient) {
         if (-not $Desktop.Launched) {throw '安装期间另一个 Clash 实例被打开，未关闭它。'}
         Suspend-QuickClient $Desktop
@@ -280,6 +320,7 @@ function Undo-QuickChanges($Desktop,$Progress) {
     Assert-OfflineVpn
     if ($Progress.AddedSwitch -and (Test-CampusSwitch $pacState)) {Uninstall-NnuSwitch}
     if ($Progress.AddedAuto -and (Test-NnuAutoRecord)) {Uninstall-NnuAuto}
+    if ($Progress.Preferences) {Restore-QuickPreferences $owner $Progress.Preferences}
     if ($Progress.AddedBase) {
         Restore-File $owner
         Remove-Backup $owner
@@ -287,15 +328,17 @@ function Undo-QuickChanges($Desktop,$Progress) {
 }
 function Install-NnuOneClick {
     Write-Host '南师大 EasyConnect × Clash Verge Rev   一键安装' -ForegroundColor Cyan
-    Write-Host '将启用多订阅修复、OpenAI 专用 DNS、校园 PAC 和随校园 VPN 切换。已有其他配置时不会强行覆盖。'
+    Write-Host '将使用规则模式，开启虚拟网卡和自动路由，关闭 Clash 系统代理总开关与代理守卫。'
+    Write-Host '将启用多订阅修复、OpenAI 专用 DNS 和随校园 VPN 切换。缺少服务时仅调用核验通过的官方安装器。'
     Write-Host '安装期间请勿关闭窗口。请保持校园 VPN 断开，看到 [4/4] 后再登录。' -ForegroundColor Yellow
     Write-Host '[1/4] 正在检查校园 VPN、扩展、系统代理与本机备份。'
     $plan=Get-QuickPlan
     $app=Get-QuickProgram
+    $needsService=Test-QuickServiceRequired $app
     $desktop=@{App=$app;Manager=$null;Launched=$false}
-    $progress=@{Backup=$plan.Base;AddedBase=$false;AddedAuto=$false;AddedSwitch=$false;RequestedDns=$false}
-    $needRestart=-not $plan.Switch
-    if ($app.Running) {
+    $progress=@{Backup=$plan.Base;AddedBase=$false;AddedAuto=$false;AddedSwitch=$false;RequestedDns=$false;Preferences=$null}
+    $needRestart=(-not $plan.Switch -or $plan.Prefs.Needed -or $needsService)
+    if ($app.Running -and -not $plan.Prefs.Needed -and -not $needsService) {
         $null=Assert-QuickRunning ([bool]$plan.Base)
         Assert-EndpointHealth
         if ($plan.Switch) {
@@ -312,7 +355,14 @@ function Install-NnuOneClick {
             if (Get-QuickClient) {throw 'Clash 已重新打开，未开始写入。'}
             $again=Get-QuickPlan
             if ($again.Key -cne $plan.Key) {throw '退出时配置或订阅已变，保留新设置。'}
-            Write-Host '[2/4] 正在备份并应用扩展、校园分流和切换程序。'
+            Write-Host '[2/4] 正在核对服务、备份并应用 Clash 设置与校园分流。'
+            if ($needsService) {
+                Install-QuickService $app
+                $again=Get-QuickPlan
+                if ($again.Key -cne $plan.Key) {throw '服务安装期间配置或订阅已变化，保留新设置。'}
+            }
+            if ((Get-QuickServiceState) -cne 'Running') {throw 'Clash 服务不可用，请先用 Clash 修复。'}
+            Assert-QuickProgram $app
             Write-QuickSettings $again $progress
         } else {
             Write-Host '[2/4] 自动切换已安装，保留现有扩展和启动脚本。'
@@ -324,11 +374,11 @@ function Install-NnuOneClick {
         }
         Confirm-QuickInstall $desktop $plan $progress
         Write-Host '[4/4] 安装和检查通过。未连接校园 VPN 时使用原 Clash 规则。' -ForegroundColor Green
-        Write-Host '现在可登录 EasyConnect，无需再点火焰图标。保留规则模式和虚拟网卡，系统代理总开关与守卫保持关闭。'
+        Write-Host '规则模式、虚拟网卡、自动路由已生效，系统代理总开关及守卫已关闭。现在可登录 EasyConnect。'
         Write-Host '复查请双击 2。需要完整撤回时请断开校园 VPN，从托盘退出 Clash，再双击 3。'
     } catch {
         $cause=$_.Exception.Message
-        if ($progress.AddedBase -or $progress.AddedAuto -or $progress.AddedSwitch -or $progress.RequestedDns) {
+        if ($progress.AddedBase -or $progress.AddedAuto -or $progress.AddedSwitch -or $progress.RequestedDns -or $progress.Preferences) {
             Write-Host '未完成，正在撤回本次新增的设置。请保持窗口打开。' -ForegroundColor Yellow
             try {Undo-QuickChanges $desktop $progress}
             catch {throw "安装未完成（$cause）。撤回未完成（$($_.Exception.Message)）。请保留备份，断开校园 VPN，退出 Clash 后运行 3 或核对原配置。"}

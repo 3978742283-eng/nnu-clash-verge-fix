@@ -10,7 +10,7 @@ public class LocalClashPipe {
 '@
 }
 function Invoke-LocalCore {
-    param([ValidateSet('GET','PATCH')][string]$Method='GET',[ValidateSet('/configs')][string]$Path='/configs',[string]$Body='', [int]$Timeout=8000)
+    param([ValidateSet('GET','PATCH')][string]$Method='GET',[ValidateSet('/configs')][string]$Path='/configs',[string]$Body='', [int]$Timeout=8000,[ref]$ServerProcessId)
     $names = @([IO.Directory]::GetFiles('\\.\pipe\') | Where-Object {$_ -match '\\verge-mihomo-(production|sidecar-release)-[0-9a-f]{64}$'})
     if ($names.Count -ne 1) {throw "无法唯一识别 Clash Verge Rev 的本机管道，请确认只运行了一个实例。找到 $($names.Count)"}
     $name = $names[0].Substring(9)
@@ -20,6 +20,7 @@ function Invoke-LocalCore {
         [uint32]$serverId = 0
         if (-not [LocalClashPipe]::GetNamedPipeServerProcessId($pipe.SafePipeHandle,[ref]$serverId)) {throw '无法验证管道对应的核心进程。'}
         if ((Get-Process -Id $serverId).ProcessName -ne 'verge-mihomo') {throw '管道不属于 verge-mihomo，已停止。'}
+        if ($null -ne $ServerProcessId) {$ServerProcessId.Value=$serverId}
         $data = [Text.Encoding]::UTF8.GetBytes($Body)
         $header = "$Method $Path HTTP/1.0`r`nHost: localhost`r`nContent-Type: application/json`r`nConnection: close`r`nContent-Length: $($data.Length)`r`n`r`n"
         $hdr = [Text.Encoding]::ASCII.GetBytes($header)
@@ -86,7 +87,7 @@ function Test-EasyConnect {
     }).Count
 }
 function Assert-OfflineVpn {
-    if (Test-EasyConnect) { throw '请先断开 EasyConnect，保持 Clash 虚拟网卡开启。' }
+    if (Test-EasyConnect) { throw '请先断开 EasyConnect，再继续操作。' }
 }
 function Assert-LocalSession {
     $session=[Diagnostics.Process]::GetCurrentProcess().SessionId
@@ -143,6 +144,7 @@ function Assert-FakeIp([int]$Index) {
     }
 }
 function Assert-RenderedPool {
+    param([switch]$BeforeTun)
     $file=Join-Path $appDir 'clash-verge.yaml'
     if (-not [IO.File]::Exists($file)) {throw '没有找到运行配置。请先启动 Clash Verge Rev。'}
     # Read only the three settings needed for the extension. Never log the file.
@@ -156,6 +158,9 @@ function Assert-RenderedPool {
             $values[$Matches[1]]=$Matches[2]
         }
     }
+    # With TUN off, Verge may not have rendered DNS defaults yet. Still reject explicit conflicts.
+    if ($BeforeTun -and (-not $values.ContainsKey('enhanced-mode') -or $values.'enhanced-mode' -ceq 'fake-ip') -and
+        (-not $values.ContainsKey('fake-ip-range') -or $values.'fake-ip-range' -ceq '198.18.0.1/16')) {return}
     if ($values.enable -ne 'true' -or $values.'enhanced-mode' -ne 'fake-ip' -or $values.'fake-ip-range' -ne '198.18.0.1/16') {
         throw '本版适用于启用 DNS、fake-ip 模式且地址池为 198.18.0.1/16 的订阅。'
     }
