@@ -148,7 +148,7 @@ function Assert-RenderedPool {
     # Read only the three settings needed for the extension. Never log the file.
     $inDns=$false
     $values=@{}
-    foreach ($line in [IO.File]::ReadLines($file)) {
+    foreach ($line in [IO.File]::ReadAllLines($file)) {
         if ($line -match '^dns:\s*(#.*)?$') { $inDns=$true; continue }
         if (-not $inDns) {continue}
         if ($line -match '^[a-zA-Z]') {break}
@@ -159,6 +159,23 @@ function Assert-RenderedPool {
     if ($values.enable -ne 'true' -or $values.'enhanced-mode' -ne 'fake-ip' -or $values.'fake-ip-range' -ne '198.18.0.1/16') {
         throw '本版适用于启用 DNS、fake-ip 模式且地址池为 198.18.0.1/16 的订阅。'
     }
+}
+function Test-RenderedRoutes {
+    # Runtime PATCH updates the kernel before the next regeneration of this file.
+    $lines=[IO.File]::ReadAllLines((Join-Path $appDir 'clash-verge.yaml'))
+    $inTun=$false
+    $inRoutes=$false
+    $found=@()
+    foreach ($line in $lines) {
+        if ($line -match '^tun:\s*$') {$inTun=$true; continue}
+        if (-not $inTun) {continue}
+        if ($line -match '^\S') {break}
+        if ($line -match '^  route-address:\s*$') {$inRoutes=$true; continue}
+        if (-not $inRoutes) {continue}
+        if ($line -match '^\s+-\s+[''"]?([0-9./]+)[''"]?\s*$') {$found+=$Matches[1]; continue}
+        if ($line -match '\S') {break}
+    }
+    return (Test-SameList $found @(Get-NnuRoutes))
 }
 function Get-EndpointHealth {
     $direct=Test-ApiPath 'https://chatgpt.com/backend-api/codex/models'

@@ -1,12 +1,12 @@
 ﻿#Requires -Version 5.1
-param([ValidateSet('Check','Install','Restore')][string]$Mode='Check')
+param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff')][string]$Mode='Check')
 $ErrorActionPreference='Stop'
 $appDir=Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $stateDir=Join-Path $env:LOCALAPPDATA 'NNU-Clash-Verge-Fix'
 $statePath=Join-Path $stateDir 'state.json'
 $dnsFile=Join-Path $PSScriptRoot 'Dns.ps1'
 $jsFile=Join-Path $PSScriptRoot 'NNU.js'
-$dnsDigest='9AE71DFE7CCCD06D958DADA725F67168B6685700010691A6F7CFC52FBE9B0D31'
+$dnsDigest='26705E3679314B7076D96C7F2E9465C1C14A84841E4606C123847E34A40F4D09'
 $jsDigest='DB0E70A057AC238222A6C526C1C2A29A001979565AAC02F806CEB545D206382E'
 $mutex=$null
 $locked=$false
@@ -24,6 +24,9 @@ try {
     }
     switch ($Mode) {
         'Install' { Install-NnuFix }
+        'InstallMulti' { Install-NnuFix -GlobalScope }
+        'WebOn'   { Install-NnuWeb }
+        'WebOff'  { Uninstall-NnuWeb }
         'Restore' { Uninstall-NnuFix }
         'Check'   { Show-NnuStatus }
     }

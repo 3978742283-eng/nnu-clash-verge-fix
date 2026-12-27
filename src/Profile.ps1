@@ -16,10 +16,11 @@ function Read-ProfileKey([string]$Value) {
     if ($key -cnotmatch '^[a-zA-Z0-9_-]{1,80}(?:\.js)?$') {throw '不支持的订阅标识格式。'}
     return $key
 }
-function Get-ProfileBinding([string]$Text) {
+function Get-ProfileBinding([string]$Text,[switch]$GlobalScope) {
     # Parse only current, uid, type, option.script and the referenced file.
     # Reject ambiguous mappings instead of taking the first match.
     $lines=$Text -split '\r?\n'
+    if (@($lines | Where-Object { $_ -cmatch '^items:' }).Count -ne 1) {throw '订阅索引中没有唯一的 items 列表。'}
     $current=@($lines | Where-Object { $_ -cmatch '^current:\s+' })
     if ($current.Count -ne 1) {throw '未找到唯一的当前订阅。请先在 Clash Verge 选中一个订阅。'}
     $selected=Read-ProfileKey $current[0].Substring(8)
@@ -53,12 +54,22 @@ function Get-ProfileBinding([string]$Text) {
         $key=$Matches[2]
         $value=$Matches[3]
         if ($level -eq 2) {
+            if ($key -ceq 'uid') {throw '订阅条目包含重复标识。'}
+            if ($row.uid -ceq 'Script' -and $key -in 'enable','enabled','disabled') {
+                if ($row.ContainsKey('hasFlag')) {throw '全局扩展启用状态不明确。'}
+                $row.hasFlag=$true
+                $row.inactive=if ($key -eq 'disabled') { $value -notmatch '^false\s*$' } else { $value -notmatch '^true\s*$' }
+            }
             $inOption=($key -ceq 'option')
             if ($inOption) {
                 if ($row.ContainsKey('option') -or $value -notmatch '^(?:\{\s*\}|~|null)?\s*(?:#.*)?$') {
                     throw '暂不支持内联或重复的 option 配置，未写入。'
                 }
                 $row.option=$true
+            }
+            if ($key -ceq 'file') {
+                if ($row.ContainsKey('hasFile')) {throw '订阅索引中有重复文件名。'}
+                $row.hasFile=$true
             }
             if ($key -ceq 'type' -or ($key -ceq 'file' -and $value -match '\.js')) {
                 if ($row.ContainsKey($key)) {throw '订阅索引中有重复字段。'}
@@ -72,6 +83,19 @@ function Get-ProfileBinding([string]$Text) {
         }
     }
     $profile=$rows[$selected]
+    if ($GlobalScope) {
+        $globalRow=$rows['Script']
+        if (-not $profile -or $profile.uid -cne $selected -or $profile.type -cnotin 'remote','local') {
+            throw '没有有效的当前订阅。'
+        }
+        if (-not $globalRow -or $globalRow.uid -cne 'Script' -or $globalRow.type -cne 'script' -or
+            $globalRow.file -cne 'Script.js' -or $globalRow.inactive -or
+            @($rows.Values | Where-Object { $_.file -eq 'Script.js' }).Count -ne 1 -or
+            @($rows.Values | Where-Object { $_.script -eq 'Script' }).Count) {
+            throw '无法确认独立且已启用的全局扩展 Script.js。请检查配置或使用单订阅安装。'
+        }
+        return [pscustomobject]@{Profile=$selected; Script='Script'; Scope='Global'}
+    }
     if (-not $profile -or $profile.uid -cne $selected -or $profile.type -cnotin 'remote','local' -or -not $profile.script) {
         throw '找不到当前订阅的专属扩展脚本。请检查 Clash Verge Rev 的配置格式。'
     }
@@ -86,15 +110,23 @@ function Get-ProfileBinding([string]$Text) {
     }
     return [pscustomobject]@{Profile=$selected; Script=$sid}
 }
-function Get-SelectedBinding {
+function Get-SelectedBinding([switch]$GlobalScope) {
     $index=Join-Path $appDir 'profiles.yaml'
     if (-not [IO.File]::Exists($index)) {throw '找不到默认位置的 profiles.yaml。请确认使用的是 Windows 安装版 Clash Verge Rev。'}
     Assert-PlainPath $appDir
     Assert-PlainPath $index
-    return Get-ProfileBinding ([IO.File]::ReadAllText($index))
+    return Get-ProfileBinding ([IO.File]::ReadAllText($index)) -GlobalScope:$GlobalScope
 }
-function Get-ScriptPath([string]$Id) {
-    if ($Id -notmatch '^[A-Za-z0-9_-]{1,80}$' -or $Id -match '^(script|con|prn|aux|nul|com[1-9]|lpt[1-9])$') {
+function Test-GlobalTarget($Binding) {
+    return ($Binding.Scope -ceq 'Global' -and $Binding.Script -ceq 'Script')
+}
+function Get-TargetPath($Binding) {
+    return Get-ScriptPath $Binding.Script -GlobalScope:(Test-GlobalTarget $Binding)
+}
+function Get-ScriptPath([string]$Id,[switch]$GlobalScope) {
+    if ($GlobalScope) {
+        if ($Id -cne 'Script') {throw '多订阅模式只允许使用全局 Script.js。'}
+    } elseif ($Id -notmatch '^[A-Za-z0-9_-]{1,80}$' -or $Id -match '^(script|con|prn|aux|nul|com[1-9]|lpt[1-9])$') {
         throw '扩展脚本名不安全。'
     }
     $dir=Join-Path $appDir 'profiles'
@@ -117,7 +149,10 @@ function Get-Backup {
     if ((Get-Item -LiteralPath $statePath).Length -gt 8192) {throw '备份大小异常。'}
     $b=[IO.File]::ReadAllText($statePath) | ConvertFrom-Json
     $original=[Convert]::FromBase64String($b.Original)
-    if ($b.Version -ne 1 -or $b.Id -cnotmatch '^[a-f0-9]{32}$' -or $b.Script -cnotmatch '^[a-zA-Z0-9_-]{1,80}$' -or
+    # v1 is always subscription-local. Never let an old record target the global file.
+    $single=($b.Version -eq 1 -and -not $b.Scope -and $b.Script -ine 'Script')
+    $multi=($b.Version -eq 2 -and (Test-GlobalTarget $b))
+    if ((-not $single -and -not $multi) -or $b.Id -cnotmatch '^[a-f0-9]{32}$' -or $b.Script -cnotmatch '^[a-zA-Z0-9_-]{1,80}$' -or
         $b.Profile -cnotmatch '^[a-zA-Z0-9_-]{1,80}$' -or $b.PatchHash -cnotmatch '^[A-F0-9]{64}$' -or
         (Get-Sha256 $original) -cne $b.OriginalHash -or -not (Test-DefaultScript $original)) {
         throw '备份校验未通过。为保护现有配置，已停止。'
@@ -130,6 +165,7 @@ function Save-Backup($Binding,[byte[]]$Original,[string]$PatchHash) {
     Assert-PlainPath $stateDir
     $b=[ordered]@{ Version=1; Id=[guid]::NewGuid().ToString('N'); Profile=$Binding.Profile; Script=$Binding.Script
         Original=[Convert]::ToBase64String($Original); OriginalHash=(Get-Sha256 $Original); PatchHash=$PatchHash }
+    if (Test-GlobalTarget $Binding) { $b.Version=2; $b['Scope']='Global' }
     $pending=Join-Path $stateDir ($b.Id+'.tmp')
     try {
         [IO.File]::WriteAllText($pending,($b | ConvertTo-Json -Compress),[Text.Encoding]::UTF8)
