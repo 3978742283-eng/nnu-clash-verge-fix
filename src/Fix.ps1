@@ -64,6 +64,7 @@ function Uninstall-NnuFix {
     $invalid=$false
     try {$b=Get-Backup} catch {$invalid=$true; $b=$null}
     if (-not $b) {
+        if (Test-NnuAutoRecord) {throw '基础安装记录缺失或不完整。请先断开校园 VPN、退出 Clash，运行 7 单独恢复 PAC。'}
         $removedWeb=Remove-OrphanDns 'Web'
         if ((Remove-OrphanDns) -or $removedWeb) {return}
         if ($invalid) {throw '备份异常。已保留文件，请到原账号核对订阅扩展。'}
@@ -71,9 +72,11 @@ function Uninstall-NnuFix {
         return
     }
     Assert-OfflineVpn
-    # Verify both owners before removing either rule. Optional web DNS is always removed first.
+    # Verify both DNS owners before changing PAC, then remove web DNS before the base rule.
     $null=Get-ToolRule $b.Id
-    if (Get-ToolRule $b.Id 'Web') {Set-ToolDns $b.Id $false 'Web'}
+    $hasWeb=[bool](Get-ToolRule $b.Id 'Web')
+    if (Test-NnuAutoRecord) {Uninstall-NnuAuto}
+    if ($hasWeb) {Set-ToolDns $b.Id $false 'Web'}
     Set-ToolDns $b.Id $false
     Write-Host '已确认本工具的 OpenAI DNS 规则不再存在。'
     Restore-File $b
@@ -193,7 +196,61 @@ function Get-ActiveBinding($Backup) {
     }
     return $binding
 }
+function Test-NnuAutoRecord {
+    return ($pacState -and [IO.File]::Exists($pacState))
+}
+function Install-NnuAuto {
+    Assert-OfflineVpn
+    $b=Get-Backup
+    if (-not $b) {throw '请先安装基础修复，确认能正常使用后再启用规则自动分流。'}
+    if (Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) {throw '请断开校园 VPN，从系统托盘退出 Clash Verge 后再运行 6。'}
+    $binding=Get-ActiveBinding $b
+    if (Get-ToolRule $b.Id 'Web') {throw '请先运行 5，撤回旧版网页 DNS 策略后再运行 6。'}
+    if (-not (Get-ToolRule $b.Id)) {throw '基础 DNS 策略缺失，请核对安装状态。'}
+    Assert-RenderedPool
+    Assert-CampusSystemProxy
+    Assert-SameProfile $binding
+    Set-CampusProxy $appDir $campusList $pacState
+    Write-Host '请重开 Clash，保持规则模式和虚拟网卡开启。先运行 2 检查，再登录校园 VPN 复测。'
+}
+function Uninstall-NnuAuto {
+    Assert-OfflineVpn
+    if (-not (Test-NnuAutoRecord)) {Write-Host '本账号没有本工具的 PAC 备份，未改动任何设置。';return}
+    Assert-PlainPath $stateDir
+    $prior=Get-CampusBackup $pacState
+    $bytes=(Get-FileHash -LiteralPath $pacState -Algorithm SHA256).Hash
+    Set-CampusProxy $appDir $campusList $pacState -Restore
+    $c=Get-CampusSettings ([IO.File]::ReadAllText((Join-Path $appDir 'verge.yaml')))
+    if (-not $c.stock -or $c.enable_system_proxy -cne 'false' -or $c.proxy_auto_config -cne 'false' -or
+        -not $prior -or (Get-FileHash -LiteralPath $pacState -Algorithm SHA256).Hash -cne $bytes) {
+        throw '未确认 PAC 和开关已恢复，保留备份。'
+    }
+    Assert-PlainPath $pacState
+    [IO.File]::Delete($pacState)
+    Write-Host '本账号的自动分流已撤回。下次启动 Clash 时生效。'
+}
+function Show-NnuLookup {
+    if (-not (Test-NnuAutoRecord)) {throw '本账号未使用本工具的自动分流。请参阅 README 的第 6 项。'}
+    $pac=Get-CampusLive $appDir $campusList $pacState
+    $cfg=Invoke-LocalCore
+    if ($cfg.mode -ne 'rule' -or [int]$cfg.'mixed-port' -ne $pac.Port) {throw '请确认 Clash 已启用规则模式并核对混合端口。'}
+    Show-CampusLookup $pac
+}
+function Test-NnuAutoHealth($Live,[int[]]$Indices) {
+    $pac=Get-CampusLive $appDir $campusList $pacState
+    Test-CampusExamples $pac $Live.Port (Invoke-LocalCore).mode
+    $ok=$true
+    foreach ($name in 'www.google.com','docs.python.org','www.baidu.com') {
+        $code=Test-ApiPath ('https://'+$name+'/') $pac.Port
+        if ($code -like 'curl-*') {$code=Test-ApiPath ('https://'+$name+'/') $pac.Port}
+        Write-Host "经 Clash 测试 $name  $code"
+        if ($code -notmatch '^[23]\d\d$') {$ok=$false}
+    }
+    if ($Live.EcUp) {Show-DatabaseRoutes $Indices}
+    return $ok
+}
 function Install-NnuWeb {
+    if (Test-NnuAutoRecord) {throw '已存在自动分流备份。先按 README 运行 7，再启用旧版网页 DNS 策略。'}
     $b=Get-Backup
     if (-not $b) {throw '请先运行单订阅或多订阅安装，再按需启用网页分流。'}
     Assert-LocalSession
@@ -285,7 +342,8 @@ function Show-NnuStatus {
         }
     } catch {Write-Host $_.Exception.Message -ForegroundColor Yellow}
     Write-Host "安装范围  $scope    兼容地址池  $poolOk    已生成专用路由配置  $rendered"
-    Write-Host "本工具的可选网页分流  $webEnabled"
+    $autoEnabled=Test-NnuAutoRecord
+    Write-Host "本工具的可选网页 DNS  $webEnabled    规则自动分流备份  $autoEnabled"
     if ($onDisk -and $routesOk -and -not $rendered) {
         Write-Host '当前路由已就绪。断开校园 VPN 后，请在订阅页点击火焰图标「重新激活订阅」，检查重新生成的路由。' -ForegroundColor Yellow
     }
@@ -319,6 +377,10 @@ function Show-NnuStatus {
     Write-Host 'OpenAI 返回 401 表示未登录的请求已到达。此测试不检查账号和图书馆数据库权限。'
     $webOK=$true
     if ($webEnabled) {$webOK=Test-WebHealth $s.Index}
+    if ($autoEnabled) {
+        if ($webEnabled) {throw '检测到两种网页方案。请先核对备份和网页策略。'}
+        $webOK=Test-NnuAutoHealth $s $ecIndices
+    }
     $end=Get-TunStatus
     $ok=($routesOk -and $policyOk -and $onDisk -and $poolOk -and $viaMeta -and $report.Ok -and (Test-RoutingMode $end $true))
     if (-not $ok) {

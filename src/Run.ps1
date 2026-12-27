@@ -1,9 +1,11 @@
 ﻿#Requires -Version 5.1
-param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff')][string]$Mode='Check')
+param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff','AutoOn','AutoOff','Lookup')][string]$Mode='Check')
 $ErrorActionPreference='Stop'
 $appDir=Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $stateDir=Join-Path $env:LOCALAPPDATA 'NNU-Clash-Verge-Fix'
 $statePath=Join-Path $stateDir 'state.json'
+$pacState=Join-Path $stateDir 'pac-v1.json'
+$campusList=Join-Path (Split-Path -Parent $PSScriptRoot) 'Campus.txt'
 $dnsFile=Join-Path $PSScriptRoot 'Dns.ps1'
 $jsFile=Join-Path $PSScriptRoot 'NNU.js'
 $dnsDigest='26705E3679314B7076D96C7F2E9465C1C14A84841E4606C123847E34A40F4D09'
@@ -16,8 +18,10 @@ try {
     . "$PSScriptRoot\Profile.ps1"
     . "$PSScriptRoot\Clash.ps1"
     . $dnsFile
+    . "$PSScriptRoot\Campus.ps1"
+    . "$PSScriptRoot\PacCheck.ps1"
     . "$PSScriptRoot\Fix.ps1"
-    if ($Mode -ne 'Check') {
+    if ($Mode -notin 'Check','Lookup') {
         $mutex=[Threading.Mutex]::new($false,'Global\NNU-Clash-Verge-Fix-v1')
         try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
         if (-not $locked) {throw '另一个安装或还原正在运行。'}
@@ -27,6 +31,9 @@ try {
         'InstallMulti' { Install-NnuFix -GlobalScope }
         'WebOn'   { Install-NnuWeb }
         'WebOff'  { Uninstall-NnuWeb }
+        'AutoOn'  { Install-NnuAuto }
+        'AutoOff' { Uninstall-NnuAuto }
+        'Lookup'  { Show-NnuLookup }
         'Restore' { Uninstall-NnuFix }
         'Check'   { Show-NnuStatus }
     }

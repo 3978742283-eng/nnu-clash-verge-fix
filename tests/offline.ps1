@@ -5,6 +5,8 @@ $src=Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . "$src\Profile.ps1"
 . "$src\Clash.ps1"
 . "$src\Dns.ps1"
+. "$src\Campus.ps1"
+. "$src\PacCheck.ps1"
 . "$src\Fix.ps1"
 
 $script:testCount=0
@@ -86,7 +88,8 @@ $jsDigest=(Get-FileHash -LiteralPath $jsFile).Hash
 $main=[IO.File]::ReadAllText((Join-Path $src 'Run.ps1'))
 Assert-Case ($main.Contains($jsDigest) -and $main.Contains((Get-FileHash -LiteralPath (Join-Path $src 'Dns.ps1')).Hash)) 'package integrity pins'
 foreach ($launch in @(@('1-安装修复.cmd','Install'),@('1B-多订阅安装.cmd','InstallMulti'),@('2-双开检测.cmd','Check'),
-                      @('3-一键还原.cmd','Restore'),@('4-可选网页分流.cmd','WebOn'),@('5-撤回网页分流.cmd','WebOff'))) {
+                      @('3-一键还原.cmd','Restore'),@('4-可选网页分流.cmd','WebOn'),@('5-撤回网页分流.cmd','WebOff'),
+                      @('6-规则自动分流.cmd','AutoOn'),@('7-撤回自动分流.cmd','AutoOff'),@('8-查询网站分流.cmd','Lookup'))) {
     $cmd=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $src) $launch[0]))
     $entry=$cmd.IndexOf('set "entry=%~dp0src\Run.ps1"')
     Assert-Case ($entry -ge 0 -and $entry -lt $cmd.IndexOf('pushd ') -and
@@ -111,7 +114,7 @@ $script:refresh=0
 $script:events=@()
 function Test-EasyConnect {return $script:ecUp}
 function Assert-LocalSession {}
-function Get-Process {param($Name,$ErrorAction) return $true}
+function Get-Process {param($Name,$ErrorAction) return ($Name -ne 'clash-verge' -or $script:appOpen)}
 function Get-MetaV6Defaults {param($Index) if ($script:failure -eq 'ipv6' -and $script:routePlan.Count) {'::/0'}}
 function Assert-FakeIp {param($Index)}
 function Resolve-DnsName {
@@ -204,6 +207,31 @@ $fixtureRoot=Join-Path $base $leaf
 $appDir=Join-Path $fixtureRoot '模拟配置 with spaces'
 $stateDir=Join-Path $fixtureRoot 'state'
 $statePath=Join-Path $stateDir 'state.json'
+$pacState=Join-Path $stateDir 'pac-v1.json'
+$campusList=Join-Path $appDir 'Campus.txt'
+$settings=Join-Path $appDir 'verge.yaml'
+$stock=@'
+# fixture unrelated settings are retained
+test: true
+enable_tun_mode: true
+enable_system_proxy: false
+enable_proxy_guard: false
+proxy_auto_config: false
+pac_file_content: |
+  function FindProxyForURL(url, host) {
+    return "PROXY 127.0.0.1:%mixed-port%; SOCKS5 127.0.0.1:%mixed-port%; DIRECT;";
+  }
+proxy_host: 127.0.0.1
+after: [one, two]
+'@
+$stock=$stock.Replace([string][char]13,'')
+$script:appOpen=$true
+$script:otherProxy=$false
+function Get-ItemProperty {
+    param($LiteralPath)
+    if ($LiteralPath -cne 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings') {throw 'Unexpected registry access'}
+    return [pscustomobject]@{ProxyEnable=0;AutoConfigURL=if ($script:otherProxy) {'http://proxy.invalid/pac'} else {''}}
+}
 $profiles=Join-Path $appDir 'profiles'
 $active=Join-Path $profiles 'Alpha.js'
 $globalFile=Join-Path $profiles 'Script.js'
@@ -379,6 +407,79 @@ dns:
     [IO.File]::Copy($jsFile,$globalFile,$true)
     Uninstall-NnuFix
     Assert-Case (Test-Clean) 'global restore after conflict resolved'
+    # Run real PAC generation / backup logic on disposable files, with DNS and Clash mocked.
+    [IO.File]::Copy((Join-Path (Split-Path -Parent $src) 'Campus.txt'),$campusList)
+    [IO.File]::WriteAllText($settings,$stock)
+    Expect-Failure {Install-NnuAuto} 'auto requires an existing install' '基础修复'
+    Expect-Failure {Show-NnuLookup} 'lookup only after opt-in' '未使用'
+    Install-NnuFix
+    Assert-Case (-not (Test-NnuAutoRecord) -and [IO.File]::ReadAllText($settings) -ceq $stock) 'no auto proxy by default'
+    Expect-Failure {Install-NnuAuto} 'protect running app' '系统托盘'
+    $script:appOpen=$false
+    $script:ecUp=$true
+    Expect-Failure {Install-NnuAuto} 'reject auto install during VPN' 'EasyConnect'
+    $script:ecUp=$false
+    $script:otherProxy=$true
+    Expect-Failure {Install-NnuAuto} 'preserve existing Windows PAC' 'Windows'
+    $script:otherProxy=$false
+    $script:appOpen=$true
+    Install-NnuWeb
+    $script:appOpen=$false
+    Expect-Failure {Install-NnuAuto} 'legacy DNS must be removed first' '运行 5'
+    Uninstall-NnuWeb
+    $initial=[IO.File]::ReadAllText($campusList)
+    foreach ($bad in 'edu.cn','org','*.net','https://host.test','a.b/23','a.b"foo','111.111.111.999','192.168.1.001','com.cn','github.io') {
+        [IO.File]::WriteAllText($campusList,($initial+[char]10+$bad))
+        Expect-Failure {Install-NnuAuto} ('reject invalid campus suffix '+$bad) 'Campus.txt'
+    }
+    [IO.File]::WriteAllText($campusList,$initial)
+    foreach ($bad in @($stock.Replace('enable_tun_mode: true','enable_tun_mode: false'),$stock.Replace('enable_system_proxy: false','enable_system_proxy: true'),$stock.Replace('SOCKS5','CUSTOM'),$stock.Replace('proxy_host: 127.0.0.1','proxy_host: 192.0.2.1'),($stock+[char]10+'proxy_auto_config: false'))) {
+        [IO.File]::WriteAllText($settings,$bad)
+        Expect-Failure {Install-NnuAuto} 'decline unknown or incompatible settings'
+        Assert-Case (-not (Test-NnuAutoRecord) -and [IO.File]::ReadAllText($settings) -ceq $bad) 'foreign settings and state untouched'
+    }
+    foreach ($crlf in $false,$true) {
+        $fresh=if ($crlf) {$stock.Replace([string][char]10,([string][char]13+[char]10))} else {$stock}
+        [IO.File]::WriteAllText($settings,$fresh,[Text.UTF8Encoding]::new($crlf))
+        $original=(Get-FileHash -LiteralPath $settings).Hash
+        Install-NnuAuto
+        $changed=[IO.File]::ReadAllText($settings)
+        $entry=Get-CampusSettings $changed
+        Assert-Case ($entry.marker -and $entry.body -ceq (New-CampusPac $campusList) -and $entry.enable_system_proxy -eq 'true' -and $entry.proxy_auto_config -eq 'true') 'correct PAC and enabled switches'
+        Install-NnuAuto
+        Assert-Case ([IO.File]::ReadAllText($settings) -ceq $changed) 'repeat auto install'
+        Expect-Failure {Install-NnuWeb} 'cannot install old DNS over PAC' '自动分流'
+        $script:appOpen=$true
+        Expect-Failure {Uninstall-NnuFix} 'full restore must not drop DNS if Clash still open' '退出'
+        Assert-Case ($script:rule -and (Test-NnuAutoRecord)) 'backup and DNS retained'
+        $script:appOpen=$false
+        Uninstall-NnuAuto
+        Uninstall-NnuAuto
+        Assert-Case ((Get-FileHash -LiteralPath $settings).Hash -ceq $original -and -not (Test-NnuAutoRecord) -and $script:rule) 'byte-exact restore with original encoding and DNS preserved'
+    }
+    Install-NnuAuto
+    [IO.File]::AppendAllText($campusList,[string][char]10+'extra.test')
+    Install-NnuAuto
+    $installed=[IO.File]::ReadAllText($settings)
+    Assert-Case ($installed.Contains('".extra.test": 1')) 'install user additions'
+    $protected=$installed.Replace('var nnuCampus','var alternatePac')
+    [IO.File]::WriteAllText($settings,$protected)
+    Expect-Failure {Uninstall-NnuAuto} 'do not erase edited PAC'
+    Expect-Failure {Install-NnuAuto} 'do not overwrite edited PAC'
+    Assert-Case ([IO.File]::ReadAllText($settings) -ceq $protected) 'custom PAC preserved'
+    [IO.File]::WriteAllText($settings,$installed.Replace('proxy_auto_config: true','proxy_auto_config: false'))
+    Expect-Failure {Uninstall-NnuAuto} 'protect global proxy switch' '其他模式'
+    [IO.File]::WriteAllText($settings,$installed.Replace('after: [one, two]','after: [three]'))
+    $savedPac=[IO.File]::ReadAllText($pacState)
+    [IO.File]::WriteAllText($pacState,$savedPac.Replace('SOCKS5','INVALID'))
+    Expect-Failure {Uninstall-NnuAuto} 'protect invalid origin backup' '备份'
+    [IO.File]::WriteAllText($pacState,$savedPac)
+    $script:ecUp=$true
+    Expect-Failure {Uninstall-NnuAuto} 'do not restore on active VPN' 'EasyConnect'
+    $script:ecUp=$false
+    Uninstall-NnuFix
+    Assert-Case ((Test-Clean) -and -not (Test-NnuAutoRecord) -and [IO.File]::ReadAllText($settings) -ceq $fresh.Replace('after: [one, two]','after: [three]')) 'full restore keeps later edits and removes all managed state'
+    $script:appOpen=$true
     # Simulate an error after the atomic replace, before returning to the caller.
     $script:replaceBody=${function:Set-ProfileBytes}
     function Set-ProfileBytes([string]$Path,[string]$Before,[byte[]]$After) {
