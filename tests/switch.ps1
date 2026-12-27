@@ -75,14 +75,14 @@ try {
     $bad=Join-Path $fixture 'untrusted.cs'
     [IO.File]::WriteAllText($bad,'not the released source')
     Reject {Set-CampusSwitch $fixture $ListFile $record $bad} 'reject source mismatch'
-    foreach ($script:policy in 'Restricted','AllSigned','Undefined') {
+    foreach ($script:policy in 'Restricted','AllSigned','Unexpected') {
         Reject {Change} 'do not depend on the installer process policy'
     }
     $script:policy='RemoteSigned'
     Change
     $switched=[IO.File]::ReadAllText($yaml)
     $c=Get-CampusSettings $switched
-    Expect ((Get-SwitchFields $switched).Path -ceq $files.Start -and $c.enable_system_proxy -ceq 'false' -and $c.proxy_auto_config -ceq 'true') 'set exactly startup and master switch'
+    Expect ((Get-SwitchFields $switched).Path -ceq (Get-SwitchHook $files.Start) -and $c.enable_system_proxy -ceq 'false' -and $c.proxy_auto_config -ceq 'true') 'set exactly startup and master switch'
     Expect ($c.body -ceq (New-CampusPac $ListFile)) 'same PAC'
     Change
     Expect ([IO.File]::ReadAllText($yaml) -ceq $switched) 'repeat'
@@ -126,7 +126,7 @@ try {
     $script:mockVpn=$true
     Reject {Change -Undo} 'no restore while VPN in use'
     $script:mockVpn=$false
-    Config ($switched.Replace($files.Start,'custom.ps1'))
+    Config ($switched.Replace((Get-SwitchHook $files.Start),'custom.ps1'))
     Reject {Change -Undo} 'preserve changed startup'
     Config $switched
     $launch=[IO.File]::ReadAllText($files.Start)
@@ -136,6 +136,16 @@ try {
     Change -Undo
     Expect ((Get-FileHash -LiteralPath $yaml).Hash -ceq $original -and -not (Test-CampusSwitch $record)) 'restore byte-exact with BOM'
     Change -Undo
+    $script:policy='Undefined'
+    Change
+    $batchFiles=Get-SwitchFiles $record
+    $batch=Get-SwitchMeta $batchFiles
+    Expect ($batchFiles.Start.EndsWith('Start.bat') -and (Get-SwitchFields ([IO.File]::ReadAllText($yaml))).Path -ceq (Get-SwitchHook $batchFiles.Start)) 'stock Windows native batch launcher'
+    Expect ([IO.File]::ReadAllText($batchFiles.Start).Contains($batch.ExeHash)) 'batch launcher verifies local binary'
+    Reject {Set-CampusProxy $fixture $ListFile $record -Restore} 'preserve native batch hook'
+    Change -Undo
+    Expect ((Get-FileHash -LiteralPath $yaml).Hash -ceq $original -and -not [IO.File]::Exists($batchFiles.Start)) 'batch hook removed cleanly'
+    $script:policy='RemoteSigned'
     Change
     Config ([IO.File]::ReadAllText($yaml).Replace('extra: keep','extra: changed'))
     Change -Undo

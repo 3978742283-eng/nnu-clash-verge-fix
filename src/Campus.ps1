@@ -161,8 +161,8 @@ function Set-CampusProxy {
     $now=Get-CampusSettings $before
     $folder=[IO.Path]::GetDirectoryName($Record)
     if ([IO.Directory]::Exists($folder)) {Assert-CampusPath $folder}
-    $hook=Join-Path $folder 'Switch\Start.ps1'
-    if ($before -match ('(?m)^startup_script:[^\r\n]*'+[regex]::Escape($hook)+'[^\r\n]*(?=\r?$)')) {
+    $hook='\'+[IO.Path]::GetFileName($folder)+'\Switch\Start'
+    if ($before -match ('(?m)^startup_script:[^\r\n]*'+[regex]::Escape($hook)+'\.(?:ps1|bat)[^\r\n]*(?=\r?$)')) {
         throw '当前配置仍绑定自动切换脚本。请先检查切换备份并撤回自动切换。'
     }
     $saved=Get-CampusBackup $Record

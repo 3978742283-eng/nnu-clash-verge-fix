@@ -91,7 +91,7 @@ Assert-Case ($main.Contains($jsDigest) -and $main.Contains((Get-FileHash -Litera
 foreach ($launch in @(@('1-安装修复.cmd','Install'),@('1B-多订阅安装.cmd','InstallMulti'),@('2-双开检测.cmd','Check'),
                       @('3-一键还原.cmd','Restore'),@('4-可选网页分流.cmd','WebOn'),@('5-撤回网页分流.cmd','WebOff'),
                       @('6-规则自动分流.cmd','AutoOn'),@('7-撤回自动分流.cmd','AutoOff'),@('8-查询网站分流.cmd','Lookup'),
-                      @('9-随校园VPN切换.cmd','SwitchOn'),@('10-撤回自动切换.cmd','SwitchOff'))) {
+                      @('9-随校园VPN切换.cmd','SwitchOn'),@('10-撤回自动切换.cmd','SwitchOff'),@('0-一键安装.cmd','OneClick'))) {
     $cmd=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $src) $launch[0]))
     $entry=$cmd.IndexOf('set "entry=%~dp0src\Run.ps1"')
     Assert-Case ($entry -ge 0 -and $entry -lt $cmd.IndexOf('pushd ') -and
@@ -467,7 +467,7 @@ dns:
         Install-NnuSwitch
         $files=Get-SwitchFiles $pacState
         $dynamic=[IO.File]::ReadAllText($settings)
-        Assert-Case ((Test-CampusSwitch $pacState) -and (Get-SwitchFields $dynamic).Path -ceq $files.Start -and $script:rule) '6 to 9 retains base DNS and starts from Clash'
+        Assert-Case ((Test-CampusSwitch $pacState) -and (Get-SwitchFields $dynamic).Path -ceq (Get-SwitchHook $files.Start) -and $script:rule) '6 to 9 retains base DNS and starts from Clash'
         Expect-Failure {Install-NnuAuto} 'do not overwrite dynamic mode' '运行 10'
         Install-NnuSwitch
         Assert-Case ([IO.File]::ReadAllText($settings) -ceq $dynamic) 'repeat switch install preserves user settings'

@@ -1,5 +1,5 @@
 ﻿#Requires -Version 5.1
-param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff','AutoOn','AutoOff','Lookup','SwitchOn','SwitchOff')][string]$Mode='Check')
+param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff','AutoOn','AutoOff','Lookup','SwitchOn','SwitchOff','OneClick')][string]$Mode='Check')
 $ErrorActionPreference='Stop'
 $appDir=Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $stateDir=Join-Path $env:LOCALAPPDATA 'NNU-Clash-Verge-Fix'
@@ -23,12 +23,14 @@ try {
     . "$PSScriptRoot\PacCheck.ps1"
     . "$PSScriptRoot\Switch.ps1"
     . "$PSScriptRoot\Fix.ps1"
+    if ($Mode -eq 'OneClick') {. "$PSScriptRoot\OneClick.ps1"}
     if ($Mode -notin 'Check','Lookup') {
         $mutex=[Threading.Mutex]::new($false,'Global\NNU-Clash-Verge-Fix-v1')
         try {$locked=$mutex.WaitOne(0)} catch [Threading.AbandonedMutexException] {$locked=$true}
         if (-not $locked) {throw '另一个安装或还原正在运行。'}
     }
     switch ($Mode) {
+        'OneClick' { Install-NnuOneClick }
         'Install' { Install-NnuFix }
         'InstallMulti' { Install-NnuFix -GlobalScope }
         'WebOn'   { Install-NnuWeb }

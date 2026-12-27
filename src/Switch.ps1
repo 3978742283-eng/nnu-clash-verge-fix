@@ -2,11 +2,70 @@
 # The helper is compiled locally and launched exclusively by Clash's startup-script setting.
 function Get-SwitchFiles([string]$Record) {
     $root=Join-Path ([IO.Path]::GetDirectoryName($Record)) 'Switch'
+    $ps=Join-Path $root 'Start.ps1'
+    $bat=Join-Path $root 'Start.bat'
+    if ([IO.File]::Exists($ps) -and [IO.File]::Exists($bat)) {throw '检测到多个启动脚本，未覆盖现有文件。'}
+    $start=if ([IO.File]::Exists($bat)) {$bat} else {$ps}
     [pscustomobject]@{
-        Root=$root; Meta=(Join-Path $root 'switch-v1.json'); Start=(Join-Path $root 'Start.ps1')
+        Root=$root; Meta=(Join-Path $root 'switch-v1.json'); Start=$start
         Exe=(Join-Path $root 'NnuCampusSwitch.exe'); State=(Join-Path $root 'state.txt')
         Owner=(Join-Path $root 'active-port.txt')
     }
+}
+function Initialize-SwitchPaths {
+    if ('NnuInstall.LocalPath' -as [type]) {return}
+    Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.Text;
+using System.Runtime.InteropServices;
+namespace NnuInstall {
+    public static class LocalPath {
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+        static extern uint GetShortPathNameW(string value, StringBuilder output, uint capacity);
+        [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true)]
+        static extern uint GetLongPathNameW(string value, StringBuilder output, uint capacity);
+        public static string Expand(string path) {
+            var buffer=new StringBuilder(32768);
+            uint length=GetLongPathNameW(path,buffer,(uint)buffer.Capacity);
+            if (length==0 || length>=buffer.Capacity) throw new IOException("Cannot expand local path.");
+            return buffer.ToString();
+        }
+        public static string VerifiedShortFolder(string folder) {
+            var buffer=new StringBuilder(32768);
+            uint length=GetShortPathNameW(folder,buffer,(uint)buffer.Capacity);
+            if (length==0 || length>=buffer.Capacity || !Directory.Exists(folder) ||
+                !Expand(buffer.ToString()).Equals(Expand(folder),StringComparison.OrdinalIgnoreCase))
+                throw new IOException("No verified short name.");
+            return buffer.ToString();
+        }
+    }
+}
+'@
+}
+function Get-SwitchHook([string]$Start) {
+    # Verge 2.6 launches the path as a PowerShell command. Only use a single path token.
+    $allowed='^[a-zA-Z]:\\(?:[\p{L}\p{N}_.~-]+\\)+Start\.(?:ps1|bat)$'
+    if ($Start -cmatch $allowed) {return $Start}
+    if ($Start -cmatch '^[a-zA-Z]:\\' -and $Start -cmatch '\\Switch\\Start\.(?:ps1|bat)$') {
+        try {
+            # The existing LocalAppData directory is stable before and after installation.
+            $state=[IO.Path]::GetDirectoryName([IO.Path]::GetDirectoryName($Start))
+            $parent=[IO.Path]::GetDirectoryName($state)
+            Assert-CampusPath $parent
+            Initialize-SwitchPaths
+            $short=[NnuInstall.LocalPath]::VerifiedShortFolder($parent)
+            $candidate=$short+$Start.Substring($parent.Length)
+            if ($candidate -cmatch $allowed) {return $candidate}
+        } catch {}
+    }
+    throw '本机启动路径含特殊字符，且无法验证可用的 Windows 短路径。请保留原设置。'
+}
+function Test-SwitchProgramPath([string]$Actual,[string]$Expected) {
+    if (-not $Actual -or -not $Expected) {return $false}
+    if ($Actual -ieq $Expected) {return $true}
+    Initialize-SwitchPaths
+    return ([NnuInstall.LocalPath]::Expand($Actual) -ieq [NnuInstall.LocalPath]::Expand($Expected))
 }
 function Test-CampusSwitch([string]$Record) {
     if (-not $Record) {return $false}
@@ -25,8 +84,21 @@ function Get-SwitchFields([string]$Text) {
     $guard=[regex]::Matches($Text,'(?m)^enable_proxy_guard:[ \t]*([^\r\n]*)')
     return [pscustomobject]@{Line=$m[0].Value;Path=$entry;GuardOff=($guard.Count -eq 1 -and $guard[0].Groups[1].Value.Trim() -ceq 'false')}
 }
-function New-SwitchStart([string]$ExeHash,[string]$Digest) {
+function New-SwitchStart([string]$ExeHash,[string]$Digest,[switch]$Batch) {
     if ($ExeHash -cnotmatch '^[A-F0-9]{64}$' -or $Digest -cnotmatch '^[A-F0-9]{64}$') {throw '无效的程序校验值。'}
+    if ($Batch) {
+        $body=@'
+@echo off
+setlocal DisableDelayedExpansion
+set "helper=%~dp0NnuCampusSwitch.exe"
+if not exist "%helper%" exit /b 1
+"%SystemRoot%\System32\certutil.exe" -hashfile "%helper%" SHA256 | "%SystemRoot%\System32\findstr.exe" /i /x /c:"__EXE__" >nul
+if errorlevel 1 exit /b 2
+start "" /b "%helper%" --follow-clash __PAC__ <nul >nul 2>&1
+exit /b %errorlevel%
+'@
+        return ($body.Replace('__EXE__',$ExeHash).Replace('__PAC__',$Digest).Replace([string][char]13,'')+[char]10).Replace([string][char]10,([string][char]13+[char]10))
+    }
     $body=@'
 # NNU-Clash-Switch-v1. Invoked by Clash Verge, never registered with Windows startup.
 $ErrorActionPreference='Stop'
@@ -50,21 +122,38 @@ function Get-SwitchMeta($Files) {
         $data.ExeHash -cnotmatch '^[A-F0-9]{64}$' -or $data.Digest -cnotmatch '^[A-F0-9]{64}$') {throw '切换备份内容异常，未改动设置。'}
     foreach($file in $Files.Start,$Files.Exe) {Assert-CampusPath $file}
     if ((Get-FileHash -LiteralPath $Files.Exe -Algorithm SHA256).Hash -cne $data.ExeHash -or
-        [IO.File]::ReadAllText($Files.Start) -cne (New-SwitchStart $data.ExeHash $data.Digest)) {
+        [IO.File]::ReadAllText($Files.Start) -cne (New-SwitchStart $data.ExeHash $data.Digest -Batch:($Files.Start.EndsWith('.bat')))) {
         throw '切换组件已被编辑，保留现状，请检查备份。'
     }
     return $data
 }
-function New-SwitchFiles($Files,[string]$Digest,[string]$Source) {
+function Get-SwitchInputs($Files,[string]$Source) {
     Assert-CampusPath $Source
     $pin='8E875E5D2297DE11FE2BCC5078AA8424F601308FE1E402FF4382B58F03BF009D'
     $code=[IO.File]::ReadAllText($Source).Replace([string][char]13,'')
     if ((Get-CampusDigest $code) -cne $pin) {throw '程序源码与版本不匹配，请重新解压完整包。'}
+    $null=Get-SwitchHook $Files.Start
+    $csc=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+    if (-not [Environment]::Is64BitProcess -or -not [IO.File]::Exists($csc)) {throw '需要 Windows 自带的 64 位 .NET Framework C# 编译器。'}
+    # The installer's process policy is temporary. Honor explicit restrictions.
+    $policy='Undefined'
+    foreach ($scope in 'MachinePolicy','UserPolicy','CurrentUser','LocalMachine') {
+        $policy=[string](Get-ExecutionPolicy -Scope $scope)
+        if ($policy -ne 'Undefined') {break}
+    }
+    if ($policy -eq 'Undefined') {
+        # Stock Windows client. Use Verge's supported .bat entry, with no PowerShell policy change.
+        foreach ($tool in 'certutil.exe','findstr.exe') {
+            if (-not [IO.File]::Exists((Join-Path "$env:SystemRoot\System32" $tool))) {throw '找不到 Windows 文件校验工具，未修改启动设置。'}
+        }
+    } elseif ($policy -notin 'RemoteSigned','Unrestricted','Bypass') {
+        throw '启动 Clash 时的 PowerShell 策略不支持本地脚本，或无法确认策略。保留原设置，未修改执行策略。'
+    }
+    return [pscustomobject]@{Code=$code;Compiler=$csc;Batch=($policy -eq 'Undefined')}
+}
+function New-SwitchFiles($Files,[string]$Digest,[string]$Source) {
     $parent=[IO.Path]::GetDirectoryName($Files.Root)
     Assert-CampusPath $parent
-    if ($Files.Start -cnotmatch '^[a-zA-Z]:\\(?:[\p{L}\p{N}_.-]+\\)+Start\.ps1$') {
-        throw '本机启动路径包含空格或特殊字符。当前版本无法可靠地由 Clash 启动，未更改设置。'
-    }
     if ([IO.Directory]::Exists($Files.Root)) {Assert-CampusPath $Files.Root}
     $prior=Get-SwitchMeta $Files
     if ($prior) {
@@ -74,17 +163,12 @@ function New-SwitchFiles($Files,[string]$Digest,[string]$Source) {
     foreach ($path in $Files.Start,$Files.Exe,$Files.State,$Files.Owner) {
         if (Test-Path -LiteralPath $path) {throw '发现未识别的同名文件，未覆盖。'}
     }
-    $csc=Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    if (-not [Environment]::Is64BitProcess -or -not [IO.File]::Exists($csc)) {throw '需要 Windows 自带的 64 位 .NET Framework C# 编译器。'}
-    # The installer can use a process-only policy. Check what a fresh powershell.exe
-    # launched by Clash will inherit from the user's desktop instead.
-    $policy='Undefined'
-    foreach ($scope in 'MachinePolicy','UserPolicy','CurrentUser','LocalMachine') {
-        $policy=[string](Get-ExecutionPolicy -Scope $scope)
-        if ($policy -ne 'Undefined') {break}
-    }
-    if ($policy -notin 'RemoteSigned','Unrestricted','Bypass') {
-        throw '启动 Clash 时的 PowerShell 策略不支持本地脚本，或无法确认策略。保留现有 PAC，未修改执行策略。'
+    $inputs=Get-SwitchInputs $Files $Source
+    $csc=$inputs.Compiler
+    $code=$inputs.Code
+    if ($inputs.Batch) {$Files.Start=Join-Path $Files.Root 'Start.bat'}
+    foreach ($name in 'Start.bat','Start.ps1') {
+        if (Test-Path -LiteralPath (Join-Path $Files.Root $name)) {throw '存在其他启动入口，未覆盖。'}
     }
     [void][IO.Directory]::CreateDirectory($Files.Root)
     Assert-CampusPath $Files.Root
@@ -97,7 +181,7 @@ function New-SwitchFiles($Files,[string]$Digest,[string]$Source) {
         & $csc /nologo /noconfig /optimize+ /platform:x64 /target:winexe /r:System.dll /r:System.Core.dll /warnaserror+ ('/out:'+$compiled) ($temp+'.cs')
         if ($LASTEXITCODE -ne 0 -or -not [IO.File]::Exists($compiled)) {throw '编译失败，未修改 Clash。'}
         $exeHash=(Get-FileHash -LiteralPath $compiled -Algorithm SHA256).Hash
-        $content=New-SwitchStart $exeHash $Digest
+        $content=New-SwitchStart $exeHash $Digest -Batch:$inputs.Batch
         [IO.File]::Move($compiled,$Files.Exe)
         $created+=$Files.Exe
         Set-CampusFile $Files.Start '' $content
@@ -135,7 +219,8 @@ function Set-CampusSwitch {
     $meta=Get-SwitchMeta $files
     $saved=Get-CampusBackup $Record
     $digest=Get-CampusDigest $c.body
-    $bound=$s.Path -ceq $files.Start
+    $hook=Get-SwitchHook $files.Start
+    $bound=$s.Path -ceq $hook
     if (-not $meta -and $Restore -and -not $bound) {return}
     if ($meta -and -not $bound -and $s.Line -cne 'startup_script: null') {throw '启动脚本已被另行修改，保留现有设置。'}
     if (-not $saved -or -not $c.marker -or $saved.Digest -cne $digest -or ($meta -and $meta.Digest -cne $digest)) {
@@ -173,10 +258,11 @@ function Set-CampusSwitch {
     }
     Assert-CampusSystemProxy
     New-SwitchFiles $files $digest $Source
+    $hook=Get-SwitchHook $files.Start
     $updated=Edit-CampusSettings $text $c.block 'false' 'true'
-    $updated=[regex]::Replace($updated,'(?m)^startup_script: null(?=\r?$)',('startup_script: '+$files.Start))
+    $updated=[regex]::Replace($updated,'(?m)^startup_script: null(?=\r?$)',('startup_script: '+$hook))
     $check=Get-SwitchFields $updated
-    if ($check.Path -cne $files.Start -or (Get-CampusSettings $updated).body -cne $c.body) {throw '切换配置校验失败。'}
+    if ($check.Path -cne $hook -or (Get-CampusSettings $updated).body -cne $c.body) {throw '切换配置校验失败。'}
     Assert-OfflineVpn
     Assert-SwitchStopped $files
     Set-CampusFile $file $text $updated
@@ -191,7 +277,7 @@ function Get-EffectiveCampusPac {
     $s=Get-SwitchFields $text
     $c=Get-CampusSettings $text
     $b=Get-CampusBackup $Record
-    if ($s.Path -cne $f.Start -or -not $s.GuardOff -or $c.enable_system_proxy -cne 'false' -or $c.proxy_auto_config -cne 'true' -or
+    if ($s.Path -cne (Get-SwitchHook $f.Start) -or -not $s.GuardOff -or $c.enable_system_proxy -cne 'false' -or $c.proxy_auto_config -cne 'true' -or
         -not $b -or $b.Digest -cne $m.Digest -or $c.body -cne (New-CampusPac $ListPath) -or (Get-CampusDigest $c.body) -cne $m.Digest) {
         throw '启动脚本、校园清单或代理设置已变化，未能验证随 VPN 切换。'
     }

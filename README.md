@@ -1,12 +1,38 @@
 # 南师大 VPN 与 Clash Verge Rev 双开修复 · Windows
 
-单开 Clash 能上网，登录南京师范大学 EasyConnect 后 Codex 断线，或 Chrome 打不开 Google？本工具针对 Windows 上实测的虚拟路由和 DNS 冲突，保留校园 VPN 下发的路由。想让 Chrome 在登录校园 VPN 时自动分流、断开时恢复原有 Clash 规则，可在基础修复后按顺序运行 **6 和 9**。
+单独使用 Clash 能上网，登录南京师范大学 EasyConnect 后 Codex 断线，或 Chrome 打不开 Google？这个工具针对 Windows 上实测的虚拟路由和 DNS 冲突。校园 VPN 连接后自动分流学校和数据库网站，断开后恢复原有 Clash 规则。
 
-**[下载 ZIP](https://github.com/3978742283-eng/nnu-clash-verge-fix/archive/refs/heads/main.zip)**　·　[旧版升级](#旧版升级或切换安装模式)　·　[随校园 VPN 切换](#随校园-vpn-切换)　·　[规则自动分流](#规则自动分流)　·　[旧版网页 DNS](#可选网页分流)　·　[还原](#如何还原)
+## 一键安装
 
-> **使用前请留意**　适用于常开 Clash 虚拟网卡的个人电脑。工具会添加持续生效的 Windows 域名解析策略，影响这台电脑上使用系统 DNS 的所有用户和应用。长期关闭 TUN、换用不兼容配置或卸载 Clash 前请先还原，否则纳入规则的域名可能无法解析。
+**[下载最新版 ZIP](https://github.com/3978742283-eng/nnu-clash-verge-fix/archive/refs/heads/main.zip) → 完整解压 → 双击 `0-一键安装.cmd`。** 无需按编号逐个运行其他脚本。
 
-## 三步使用
+1. **安装前**　电脑需已装好 Windows 版 Clash Verge Rev 和南师大 EasyConnect。先断开校园 VPN，选好能单独访问 ChatGPT 和 Codex 的订阅。Clash 保持**规则模式、虚拟网卡和自动路由开启**，**系统代理总开关和系统代理守卫关闭**。初次使用先确认虚拟网卡能正常工作。如果已经安装本项目的选项 6，请保留它的 PAC 和开关。
+2. **安装中**　普通双击 0，无需右键选管理员。Clash 可以正在运行，也可以已退出。窗口会显示四步进度，安装时网络可能短暂重连。正常情况下，只在添加 OpenAI 专用 DNS 规则时需要确认 Windows 权限提示。
+3. **安装后**　看到「[4/4] 安装和检查通过」再登录 EasyConnect。以后照常登录或断开，保持 Clash 运行即可。无需手动点火焰图标，不用反复安装。双击 `2-双开检测.cmd` 可复查。
+
+| 使用场景 | 自动处理 |
+| --- | --- |
+| 校园 VPN 未连接或只有登录窗口 | 关闭校园网页例外，按原有 Clash 规则和系统路由处理 |
+| 已登录且学校路由就绪 | Chrome、Edge 等遵循系统代理的应用把学校、图书馆和数据库交给 Windows 校园路由，其余普通网站仍按 Clash 规则处理 |
+| 断开校园 VPN | 自动撤下本工具的校园代理配置，新连接恢复原规则 |
+| 需要还原 | 断开校园 VPN，从托盘退出 Clash，双击 `3-一键还原.cmd`，完成后重开 Clash |
+
+一键安装会启用多订阅扩展、OpenAI 专用 DNS、校园网页分流和自动切换，效果对应 **1B + 6 + 9**。它不会安装旧版 33 域名 DNS 策略，不会安装 VPN 客户端、提供订阅或代为登录。请保留解压目录方便检测和还原。
+
+> **影响范围**　适用于常开 Clash 虚拟网卡的个人电脑。基础修复的 29 条专用路由与 OpenAI 解析策略独立于网页切换。解析策略影响本机所有使用系统 DNS 的用户和应用。长期关闭虚拟网卡、换用不兼容的地址池或卸载 Clash 前请先还原，避免相关域名无法解析。
+
+### 如果安装没有完成
+
+- **提示需要退出 Clash**　安装器会通过 [Windows 重启管理器](https://learn.microsoft.com/zh-cn/windows/win32/api/restartmanager/nf-restartmanager-rmshutdown)请求当前桌面唯一的 Clash 实例正常退出。若系统拒绝，请在 3 分钟内右键托盘图标点「退出」，原窗口会继续安装。自定义安装路径建议先打开 Clash 再运行 0。
+- **提示已有配置**　已有自定义全局扩展、启动脚本、系统代理、PAC、TUN 路由或冲突的 DNS 规则时，工具会保留原设置。请按提示核对，不要删除自己的配置。
+- **提示未通过检查或取消授权**　安装器会尝试撤回这次新增的设置。若出现「撤回未完成」，请保留备份，查看错误原因并核对当前状态。不要运行来历不明的重置网络脚本。
+- **Windows 阻止脚本**　先核实下载来源和脚本内容。ZIP 带有网络标记时，可查看 ZIP 文件「属性」中的「解除锁定」，然后重新解压。不要关闭安全防护或永久放宽 [PowerShell 执行策略](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)。受管理的电脑请咨询管理员。
+
+[旧版升级](#旧版升级或切换安装模式)　·　[兼容条件](#适用条件)　·　[分流逻辑](#随校园-vpn-切换)　·　[自定义数据库](#规则自动分流)　·　[还原与备份](#如何还原)
+
+## 仅安装基础修复
+
+已运行 0 的用户可以跳过本节。希望单独选择功能时，可用以下原有入口。
 
 1. **断开 EasyConnect。** 启动 Clash Verge Rev，选好订阅，打开虚拟网卡与自动路由。确认只开 Clash 时 ChatGPT 和 Codex 能用。
 2. **完整解压 ZIP，下面两个安装入口二选一。** 按 Windows 提示确认本工具调用的 Windows PowerShell。安装期间 TUN 会短暂重连。成功后进入 Clash 的「订阅」页，点击右上角火焰图标「重新激活订阅」，使 Clash 从磁盘重新生成配置。
@@ -17,7 +43,7 @@
 | `1-安装修复.cmd` | 固定使用一个订阅 | 仅当前订阅的独立扩展脚本 |
 | `1B-多订阅安装.cmd` | 经常切换订阅 | Clash 的全局扩展 `profiles\Script.js`，每次加载兼容配置时生成专用路由 |
 
-两种模式默认都只给 `chatgpt.com`、`openai.com` 和它们的子域添加 DNS 规则。**网页分流默认关闭。** 多订阅模式不会逐一修改订阅原文，也不会强行开启虚拟网卡。基础修复不需要额外常驻程序。只有选项 9 会随 Clash 启动本地切换程序。
+单独运行 1 或 1B，默认只给 `chatgpt.com`、`openai.com` 和它们的子域添加 DNS 规则。**网页分流默认关闭。** 多订阅模式不会逐一修改订阅原文，也不会强行开启虚拟网卡。基础修复不需要额外常驻程序。运行 0 或额外安装 9 后，会随 Clash 启动本地切换程序。
 
 | 其他入口 | 用途 |
 | --- | --- |
@@ -31,11 +57,11 @@
 | `9-随校园VPN切换.cmd` | 选项 6 后按需安装。只在校园网卡和学校路由就绪时启用校园例外 |
 | `10-撤回自动切换.cmd` | 仅撤回选项 9，恢复 6 的常开 PAC 模式 |
 
-**Windows 提示脚本被阻止时**，请先核对来源和代码。如果下载的 ZIP 带有网络标记，可在 ZIP「属性」中查看「解除锁定」，然后重新解压。不要关闭防病毒软件或永久放宽 PowerShell 执行策略。受组织管理的电脑请联系管理员。参见[微软的执行策略说明](https://learn.microsoft.com/zh-cn/powershell/module/microsoft.powershell.core/about/about_execution_policies?view=powershell-5.1)。
-
 ## 旧版升级或切换安装模式
 
-老版修复绑定安装时的订阅，换订阅后可能出现 DNS 规则还在、29 条专用路由却缺失的情况。
+已使用本项目多订阅版 1B 或 1B + 6 的用户，可断开校园 VPN 后双击 0 补齐其余功能。若已有自定义 `Campus.txt`，请先保留该清单，使用与之前安装相同的清单。已完成 1B + 6 + 9 的电脑无需重装，正常状态下重复运行 0 只做检查。
+
+旧版单订阅安装仅绑定安装时的订阅。想改用完整一键版时，先断开校园 VPN，若有 6 或 9 则退出 Clash，运行 3 完整还原，再运行 0。如果只是已经使用 1B 和旧版 4，请先运行 5 撤回旧网页 DNS。其他工具的个人版请沿用原工具维护。
 
 - **继续用原订阅**可直接使用新版的检测和还原入口。旧的单订阅备份仍能识别。
 - **要换成多订阅模式**，先断开 EasyConnect，运行 `3-一键还原.cmd`，再运行 `1B-多订阅安装.cmd`。反向切换同理。两种模式不能叠加安装。启用了选项 6 时，还原前须从托盘退出 Clash，重新安装前须重开。完整还原后可再选 4 或 6。
@@ -43,7 +69,7 @@
 
 ## 随校园 VPN 切换
 
-**想在断开学校 VPN 后恢复 Clash 原规则，选 6 再选 9。** 选项 9 默认关闭。已安装本项目选项 6 的用户可以从第 2 步开始。
+**双击 0 已包含此功能。** 以下供分步安装的用户使用。只安装 1 或 1B 时，选项 9 默认关闭。已安装本项目选项 6 的用户可以从第 2 步开始。
 
 1. 先完成 1 或 1B 和订阅重新激活。若已装 4，先运行 5 撤回旧网页 DNS。
 2. 断开 EasyConnect，在系统托盘右键**退出** Clash Verge。仅关闭窗口不会退出。
@@ -62,7 +88,9 @@
 
 [切换组件](src/Switch.ps1)校验[源码](src/CampusSwitch.cs)，使用 Windows 自带的 64 位 .NET Framework C# 编译器在本机生成程序。Clash 通过[启动脚本](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.6.0/src-tauri/src/utils/init.rs)加载它。程序只访问本机 Clash 提供的 PAC 地址，校验服务归属、PAC 内容和端口后，使用 [Windows 代理选项](https://learn.microsoft.com/en-us/windows/win32/api/wininet/ns-wininet-internet_per_conn_optionw)切换当前用户的自动配置脚本。不会新增 Windows 开机启动项、服务或计划任务。检测器不记录浏览历史，不需要学校账号和密码。
 
-**兼容条件**　只使用空闲的 Clash 启动脚本位置，要求系统代理守卫关闭，Windows PowerShell 5.1 启动时允许执行本地脚本。当前版本不支持包含空格或特殊字符的组件安装路径。启动脚本已经有其他用途、缺少编译器或执行策略不适用时，请保留原设置。不要为此关闭系统安全功能。
+**兼容条件**　Clash 启动脚本位置须为空，系统代理守卫须关闭。系统未显式配置 PowerShell 策略时，使用 Clash 支持的 `Start.bat` 入口和 Windows 自带校验工具。允许本地脚本的配置使用 `Start.ps1`。两个入口都会核对生成程序的 SHA-256。显式限制本地脚本或要求签名的策略会中止安装。工具不永久修改执行策略。
+
+解压文件夹可以包含中文或空格。Clash 从 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\Switch` 加载切换组件，如果当前用户目录带有空格，程序会校验 [Windows 短路径](https://learn.microsoft.com/zh-cn/windows/win32/api/fileapi/nf-fileapi-getshortpathnamew)能否还原到同一目录。无法取得可用短路径时会停止。已有其他启动脚本、缺少编译器或不符合条件时，请保留原设置。
 
 **更新与撤回**　先断开 EasyConnect 并退出 Clash。只运行 10 会恢复 6 的常开 PAC 模式。要更新校园清单，请编辑 `Campus.txt`，依次运行 10、6、9，最后重开 Clash。运行 7 可撤回 9 和 6，保留基础修复。运行 3 可一并还原基础修复。选项 9 只切换网页 PAC，基础修复的 TUN 专用路由和 OpenAI 解析策略持续生效。
 
@@ -133,13 +161,13 @@ PAC 只决定应用先交给谁。仅使用 6 时，断开 EasyConnect 后校园
 1. **虚拟地址被校园 VPN 接走。** 实测 EasyConnect 给 `198.18.0.0/16` 添加了 16 条更具体的路由。[扩展脚本](src/NNU.js) 保留 Clash 的原 IPv4 默认路由，为 `198.18.0.2` 添加主机路由，再用 28 条前缀覆盖 `198.18.0.4` 至 `198.18.255.255`。学校下发的路由保持不变。
 2. **系统优先询问校园 DNS。** 登录后，实测 Meta 网卡也优先使用校园 DNS。应用拿到真实 IP 时便不会命中虚拟路由。[DNS 脚本](src/Dns.ps1) 通过 Windows NRPT 把指定域名交给 `198.18.0.2`。学校域名继续按系统原有方式解析。
 
-基础修复通过本机命名管道读取和更新 TUN，核对 Windows 路由。它不改订阅原文、校园 VPN 客户端、证书信任或系统代理。只有可选的 6 和 9 会接管当前用户的自动代理配置。添加和移除 DNS 规则时会刷新系统 DNS 缓存。
+基础修复通过本机命名管道读取和更新 TUN，核对 Windows 路由。它不改订阅原文、校园 VPN 客户端、证书信任或系统代理。选项 0、6 或 9 还会设置当前用户的自动代理配置。添加和移除 DNS 规则时会刷新系统 DNS 缓存。
 
 相关资料见 [Clash Verge Rev 扩展机制](https://www.clashverge.dev/guide/extend.html)、[Mihomo TUN 配置](https://wiki.metacubex.one/config/inbound/tun/)、[Mihomo DNS 配置](https://wiki.metacubex.one/config/dns/) 和 [Windows 名称解析策略表](https://learn.microsoft.com/en-us/windows-server/networking/dns/name-resolution-policy-table)。
 
 ## 如何还原
 
-先断开 EasyConnect。如启用了 6，请从托盘完全退出 Clash。双击 `3-一键还原.cmd` 后重开 Clash。已开启旧版网页 DNS 时，Windows 可能分别提示确认两次。单独撤回 4 请运行 5，单独撤回 9 请退出 Clash 后运行 10，撤回 6 和 9 请退出 Clash 后运行 7。若管理接口不可用，可从托盘完全退出 Clash 后重试还原。
+先断开 EasyConnect。如运行过 0、6 或 9，请从托盘完全退出 Clash。双击 `3-一键还原.cmd` 后重开 Clash。已开启旧版网页 DNS 时，Windows 可能分别提示确认两次。单独撤回 4 请运行 5，单独撤回 9 请退出 Clash 后运行 10，撤回 6 和 9 请退出 Clash 后运行 7。若管理接口不可用，可从托盘完全退出 Clash 后重试还原。
 
 - 选项 9 在选项 6 的基础上将 `enable_system_proxy` 设为关闭，绑定 `startup_script`。生成的程序、启动脚本、校验记录和当前状态在 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\Switch`。请保留到撤回完成。
 - 选项 6 仅更改当前用户 `verge.yaml` 中的 `enable_system_proxy`、`proxy_auto_config` 和 `pac_file_content`。备份 `%LOCALAPPDATA%\NNU-Clash-Verge-Fix\pac-v1.json` 只含原始 PAC 模板和校验信息。若脚本已被另行编辑，工具会保留文件并提示。
@@ -158,11 +186,14 @@ PAC 只决定应用先交给谁。仅使用 6 时，断开 EasyConnect 后校园
 
 Web of Science 断开后首次跳转报错，刷新后进入检索页。ScienceDirect 停留在验证页，仅核实了网络选路。已有 Cookie 可能让网页继续显示机构名，请结合实际连接判断。未测试全文下载。
 
+[一键安装器](src/OneClick.ps1)采用与单项入口相同的配置解析、备份和还原逻辑。[重启组件](src/Restart.cs)按进程号、创建时间、会话和已核对的程序路径限制操作目标，不使用强制关闭标志。已在 Windows 上用临时样例程序验证正常退出与重开，真实客户端做了只读预检。一键安装和授权取消采用隔离配置与模拟网络测试，保留原电脑已经运行的修复。
+
 开发者可在仓库根目录运行以下离线测试。
 
 ```powershell
 powershell.exe -NoProfile -File .\tests\offline.ps1
 powershell.exe -NoProfile -File .\tests\switch.ps1
+powershell.exe -NoProfile -File .\tests\oneclick.ps1
 node .\tests\routes.test.js
 node .\tests\pac.test.js
 ```
