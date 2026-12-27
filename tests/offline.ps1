@@ -7,6 +7,7 @@ $src=Join-Path (Split-Path -Parent $PSScriptRoot) 'src'
 . "$src\Dns.ps1"
 . "$src\Campus.ps1"
 . "$src\PacCheck.ps1"
+. "$src\Switch.ps1"
 . "$src\Fix.ps1"
 
 $script:testCount=0
@@ -89,7 +90,8 @@ $main=[IO.File]::ReadAllText((Join-Path $src 'Run.ps1'))
 Assert-Case ($main.Contains($jsDigest) -and $main.Contains((Get-FileHash -LiteralPath (Join-Path $src 'Dns.ps1')).Hash)) 'package integrity pins'
 foreach ($launch in @(@('1-安装修复.cmd','Install'),@('1B-多订阅安装.cmd','InstallMulti'),@('2-双开检测.cmd','Check'),
                       @('3-一键还原.cmd','Restore'),@('4-可选网页分流.cmd','WebOn'),@('5-撤回网页分流.cmd','WebOff'),
-                      @('6-规则自动分流.cmd','AutoOn'),@('7-撤回自动分流.cmd','AutoOff'),@('8-查询网站分流.cmd','Lookup'))) {
+                      @('6-规则自动分流.cmd','AutoOn'),@('7-撤回自动分流.cmd','AutoOff'),@('8-查询网站分流.cmd','Lookup'),
+                      @('9-随校园VPN切换.cmd','SwitchOn'),@('10-撤回自动切换.cmd','SwitchOff'))) {
     $cmd=[IO.File]::ReadAllText((Join-Path (Split-Path -Parent $src) $launch[0]))
     $entry=$cmd.IndexOf('set "entry=%~dp0src\Run.ps1"')
     Assert-Case ($entry -ge 0 -and $entry -lt $cmd.IndexOf('pushd ') -and
@@ -114,7 +116,12 @@ $script:refresh=0
 $script:events=@()
 function Test-EasyConnect {return $script:ecUp}
 function Assert-LocalSession {}
-function Get-Process {param($Name,$ErrorAction) return ($Name -ne 'clash-verge' -or $script:appOpen)}
+function Get-Process {
+    param($Name,$ErrorAction)
+    if ($Name -eq 'NnuCampusSwitch') {return}
+    return ($Name -ne 'clash-verge' -or $script:appOpen)
+}
+function Get-ExecutionPolicy {return 'RemoteSigned'}
 function Get-MetaV6Defaults {param($Index) if ($script:failure -eq 'ipv6' -and $script:routePlan.Count) {'::/0'}}
 function Assert-FakeIp {param($Index)}
 function Resolve-DnsName {
@@ -210,12 +217,14 @@ $statePath=Join-Path $stateDir 'state.json'
 $pacState=Join-Path $stateDir 'pac-v1.json'
 $campusList=Join-Path $appDir 'Campus.txt'
 $settings=Join-Path $appDir 'verge.yaml'
+$switchSource=Join-Path $src 'CampusSwitch.cs'
 $stock=@'
 # fixture unrelated settings are retained
 test: true
 enable_tun_mode: true
 enable_system_proxy: false
 enable_proxy_guard: false
+startup_script: null
 proxy_auto_config: false
 pac_file_content: |
   function FindProxyForURL(url, host) {
@@ -410,6 +419,9 @@ dns:
     # Run real PAC generation / backup logic on disposable files, with DNS and Clash mocked.
     [IO.File]::Copy((Join-Path (Split-Path -Parent $src) 'Campus.txt'),$campusList)
     [IO.File]::WriteAllText($settings,$stock)
+    Expect-Failure {Install-NnuSwitch} 'automatic switching requires a managed PAC' '运行 6'
+    Uninstall-NnuSwitch
+    Assert-Case (-not (Test-CampusSwitch $pacState)) 'no switch or Windows changes by default'
     Expect-Failure {Install-NnuAuto} 'auto requires an existing install' '基础修复'
     Expect-Failure {Show-NnuLookup} 'lookup only after opt-in' '未使用'
     Install-NnuFix
@@ -450,10 +462,30 @@ dns:
         Assert-Case ([IO.File]::ReadAllText($settings) -ceq $changed) 'repeat auto install'
         Expect-Failure {Install-NnuWeb} 'cannot install old DNS over PAC' '自动分流'
         $script:appOpen=$true
+        Expect-Failure {Install-NnuSwitch} 'defer switch installation when app is open' '退出'
+        $script:appOpen=$false
+        Install-NnuSwitch
+        $files=Get-SwitchFiles $pacState
+        $dynamic=[IO.File]::ReadAllText($settings)
+        Assert-Case ((Test-CampusSwitch $pacState) -and (Get-SwitchFields $dynamic).Path -ceq $files.Start -and $script:rule) '6 to 9 retains base DNS and starts from Clash'
+        Expect-Failure {Install-NnuAuto} 'do not overwrite dynamic mode' '运行 10'
+        Install-NnuSwitch
+        Assert-Case ([IO.File]::ReadAllText($settings) -ceq $dynamic) 'repeat switch install preserves user settings'
+        $savedRecord=$pacState+'.bak'
+        [IO.File]::Move($pacState,$savedRecord)
+        try {
+            Expect-Failure {Uninstall-NnuFix} 'do not partially uninstall orphaned switch' 'PAC 备份缺失'
+            Assert-Case ($script:rule -and [IO.File]::ReadAllText($settings) -ceq $dynamic) 'orphaned switch keeps DNS and settings'
+        } finally {[IO.File]::Move($savedRecord,$pacState)}
+        Uninstall-NnuSwitch
+        Assert-Case (-not (Test-CampusSwitch $pacState) -and (Test-NnuAutoRecord) -and [IO.File]::ReadAllText($settings) -ceq $changed) '10 restores static PAC only'
+        Install-NnuSwitch
+        $script:appOpen=$true
         Expect-Failure {Uninstall-NnuFix} 'full restore must not drop DNS if Clash still open' '退出'
         Assert-Case ($script:rule -and (Test-NnuAutoRecord)) 'backup and DNS retained'
         $script:appOpen=$false
         Uninstall-NnuAuto
+        Assert-Case (-not (Test-CampusSwitch $pacState) -and -not [IO.File]::Exists($files.Start) -and -not [IO.File]::Exists($files.Exe)) '7 also removes helper'
         Uninstall-NnuAuto
         Assert-Case ((Get-FileHash -LiteralPath $settings).Hash -ceq $original -and -not (Test-NnuAutoRecord) -and $script:rule) 'byte-exact restore with original encoding and DNS preserved'
     }
@@ -477,7 +509,9 @@ dns:
     $script:ecUp=$true
     Expect-Failure {Uninstall-NnuAuto} 'do not restore on active VPN' 'EasyConnect'
     $script:ecUp=$false
+    Install-NnuSwitch
     Uninstall-NnuFix
+    Assert-Case (-not (Test-CampusSwitch $pacState) -and -not [IO.File]::Exists($files.Exe)) 'full restore also removes switch'
     Assert-Case ((Test-Clean) -and -not (Test-NnuAutoRecord) -and [IO.File]::ReadAllText($settings) -ceq $fresh.Replace('after: [one, two]','after: [three]')) 'full restore keeps later edits and removes all managed state'
     $script:appOpen=$true
     # Simulate an error after the atomic replace, before returning to the caller.

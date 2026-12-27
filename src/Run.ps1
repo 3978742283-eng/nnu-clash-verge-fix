@@ -1,10 +1,11 @@
 ﻿#Requires -Version 5.1
-param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff','AutoOn','AutoOff','Lookup')][string]$Mode='Check')
+param([ValidateSet('Check','Install','InstallMulti','Restore','WebOn','WebOff','AutoOn','AutoOff','Lookup','SwitchOn','SwitchOff')][string]$Mode='Check')
 $ErrorActionPreference='Stop'
 $appDir=Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
 $stateDir=Join-Path $env:LOCALAPPDATA 'NNU-Clash-Verge-Fix'
 $statePath=Join-Path $stateDir 'state.json'
 $pacState=Join-Path $stateDir 'pac-v1.json'
+$switchSource=Join-Path $PSScriptRoot 'CampusSwitch.cs'
 $campusList=Join-Path (Split-Path -Parent $PSScriptRoot) 'Campus.txt'
 $dnsFile=Join-Path $PSScriptRoot 'Dns.ps1'
 $jsFile=Join-Path $PSScriptRoot 'NNU.js'
@@ -20,6 +21,7 @@ try {
     . $dnsFile
     . "$PSScriptRoot\Campus.ps1"
     . "$PSScriptRoot\PacCheck.ps1"
+    . "$PSScriptRoot\Switch.ps1"
     . "$PSScriptRoot\Fix.ps1"
     if ($Mode -notin 'Check','Lookup') {
         $mutex=[Threading.Mutex]::new($false,'Global\NNU-Clash-Verge-Fix-v1')
@@ -34,6 +36,8 @@ try {
         'AutoOn'  { Install-NnuAuto }
         'AutoOff' { Uninstall-NnuAuto }
         'Lookup'  { Show-NnuLookup }
+        'SwitchOn'  { Install-NnuSwitch }
+        'SwitchOff' { Uninstall-NnuSwitch }
         'Restore' { Uninstall-NnuFix }
         'Check'   { Show-NnuStatus }
     }

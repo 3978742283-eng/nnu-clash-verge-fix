@@ -67,7 +67,7 @@ function Test-CampusDecisions {
 }
 function Show-CampusLookup {
     param($Live)
-    Initialize-CampusWinHttp
+    if (-not $Live.Original) {Initialize-CampusWinHttp}
     Write-Host '输入域名或网站地址，按回车查询。直接回车退出。仅本地计算，查询时不访问目标网站。'
     while ($true) {
         $value=Read-Host '网站'
@@ -82,6 +82,10 @@ function Show-CampusLookup {
         }
         $target=if ($uri.HostNameType -eq 'IPv6') {$uri.Host} else {$uri.IdnHost}
         $clean=$uri.Scheme+'://'+$target+'/'
+        if ($Live.Original) {
+            Write-Host "$target  校园例外已停用，按原有 Clash 和系统规则处理。"
+            continue
+        }
         $result=[NnuProxyResolver]::Resolve($Live.Url,[string[]]@($clean))[0]
         if ($result -ceq 'DIRECT') {
             Write-Host "$target  交给 Windows。校园 VPN 连接后由其路由表决定出口，局域网地址保留本地选路。"
@@ -93,6 +97,7 @@ function Show-CampusLookup {
 function Test-CampusExamples {
     param($Live,[int]$Port,[string]$Mode)
     if ($Port -ne $Live.Port -or $Mode -ne 'rule') {throw '请核对 Clash 的混合端口和「规则」模式。'}
+    if ($Live.Original) {return}
     $campus=@('www.nnu.edu.cn','lib.nnu.edu.cn','opac.njnu.edu.cn','www.cnki.net','kns.cnki.net','www.jstor.org','www.webofscience.com','www.sciencedirect.com','new.wanfangdata.com.cn','qikan.cqvip.com','localhost','10.0.0.1')
     $web=@('www.google.com','www.youtube.com','www.baidu.com','docs.python.org','www.bbc.com','developer.mozilla.org','chatgpt.com','api.openai.com','notjstor.org','nnu.edu.cn.fake.test')
     Write-Host "已核对本机 PAC 服务和 $($Live.Count) 条校园例外。普通网站按 Clash 规则处理。"

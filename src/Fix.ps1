@@ -197,10 +197,33 @@ function Get-ActiveBinding($Backup) {
     return $binding
 }
 function Test-NnuAutoRecord {
-    return ($pacState -and [IO.File]::Exists($pacState))
+    $saved=$pacState -and [IO.File]::Exists($pacState)
+    if (-not $saved -and (Test-CampusSwitch $pacState)) {throw '自动切换仍有记录但校园 PAC 备份缺失。请先核对本机备份。'}
+    return $saved
+}
+function Install-NnuSwitch {
+    Assert-OfflineVpn
+    if (-not (Test-NnuAutoRecord)) {throw '请先运行 6 安装校园网页分流，再运行 9。'}
+    $b=Get-Backup
+    if (-not $b) {throw '请先检查基础修复。'}
+    Assert-PlainPath $stateDir
+    if (Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) {throw '请从系统托盘退出 Clash Verge 后再运行 9。'}
+    $binding=Get-ActiveBinding $b
+    if (Get-ToolRule $b.Id 'Web') {throw '请先检查旧版网页 DNS 策略。'}
+    if (-not (Get-ToolRule $b.Id)) {throw '基础 DNS 策略缺失，请核对安装状态。'}
+    Assert-RenderedPool
+    Assert-SameProfile $binding
+    Set-CampusSwitch $appDir $campusList $pacState $switchSource
+}
+function Uninstall-NnuSwitch {
+    Assert-OfflineVpn
+    if (-not (Test-CampusSwitch $pacState)) {Write-Host '本账号没有自动切换记录。未改动任何设置。';return}
+    Assert-PlainPath $stateDir
+    Set-CampusSwitch $appDir $campusList $pacState $switchSource -Restore
 }
 function Install-NnuAuto {
     Assert-OfflineVpn
+    if (Test-CampusSwitch $pacState) {throw '请先运行 10 撤回自动切换，再运行 6 更新清单，最后重新运行 9。'}
     $b=Get-Backup
     if (-not $b) {throw '请先安装基础修复，确认能正常使用后再启用规则自动分流。'}
     if (Get-Process -Name 'clash-verge' -ErrorAction SilentlyContinue) {throw '请断开校园 VPN，从系统托盘退出 Clash Verge 后再运行 6。'}
@@ -219,6 +242,7 @@ function Uninstall-NnuAuto {
     Assert-PlainPath $stateDir
     $prior=Get-CampusBackup $pacState
     $bytes=(Get-FileHash -LiteralPath $pacState -Algorithm SHA256).Hash
+    if (Test-CampusSwitch $pacState) {Uninstall-NnuSwitch}
     Set-CampusProxy $appDir $campusList $pacState -Restore
     $c=Get-CampusSettings ([IO.File]::ReadAllText((Join-Path $appDir 'verge.yaml')))
     if (-not $c.stock -or $c.enable_system_proxy -cne 'false' -or $c.proxy_auto_config -cne 'false' -or
@@ -231,18 +255,19 @@ function Uninstall-NnuAuto {
 }
 function Show-NnuLookup {
     if (-not (Test-NnuAutoRecord)) {throw '本账号未使用本工具的自动分流。请参阅 README 的第 6 项。'}
-    $pac=Get-CampusLive $appDir $campusList $pacState
+    $pac=Get-EffectiveCampusPac $appDir $campusList $pacState
     $cfg=Invoke-LocalCore
     if ($cfg.mode -ne 'rule' -or [int]$cfg.'mixed-port' -ne $pac.Port) {throw '请确认 Clash 已启用规则模式并核对混合端口。'}
     Show-CampusLookup $pac
 }
 function Test-NnuAutoHealth($Live,[int[]]$Indices) {
-    $pac=Get-CampusLive $appDir $campusList $pacState
+    $pac=Get-EffectiveCampusPac $appDir $campusList $pacState
     Test-CampusExamples $pac $Live.Port (Invoke-LocalCore).mode
+    $probePort=if ($pac.Original) {0} else {$pac.Port}
     $ok=$true
     foreach ($name in 'www.google.com','docs.python.org','www.baidu.com') {
-        $code=Test-ApiPath ('https://'+$name+'/') $pac.Port
-        if ($code -like 'curl-*') {$code=Test-ApiPath ('https://'+$name+'/') $pac.Port}
+        $code=Test-ApiPath ('https://'+$name+'/') $probePort
+        if ($code -like 'curl-*') {$code=Test-ApiPath ('https://'+$name+'/') $probePort}
         Write-Host "经 Clash 测试 $name  $code"
         if ($code -notmatch '^[23]\d\d$') {$ok=$false}
     }

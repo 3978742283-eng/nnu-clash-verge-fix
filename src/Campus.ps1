@@ -161,6 +161,10 @@ function Set-CampusProxy {
     $now=Get-CampusSettings $before
     $folder=[IO.Path]::GetDirectoryName($Record)
     if ([IO.Directory]::Exists($folder)) {Assert-CampusPath $folder}
+    $hook=Join-Path $folder 'Switch\Start.ps1'
+    if ($before -match ('(?m)^startup_script:[^\r\n]*'+[regex]::Escape($hook)+'[^\r\n]*(?=\r?$)')) {
+        throw '当前配置仍绑定自动切换脚本。请先检查切换备份并撤回自动切换。'
+    }
     $saved=Get-CampusBackup $Record
     $current=Get-CampusDigest $now.body
     $ours=($saved -and $now.marker -and ($current -ceq $saved.Digest -or $current -ceq $saved.Previous))
@@ -203,11 +207,12 @@ function Assert-CampusSystemProxy {
     if ($existing.ProxyEnable -eq 1 -or $existing.AutoConfigURL) {throw 'Windows 正在使用其他代理或脚本，请先检查，已保留原状。'}
 }
 function Get-CampusLive {
-    param([string]$AppDir,[string]$ListPath,[string]$Record)
+    param([string]$AppDir,[string]$ListPath,[string]$Record,[switch]$Switched)
     $cfg=Get-CampusSettings ([IO.File]::ReadAllText((Join-Path $AppDir 'verge.yaml')))
     $body=New-CampusPac $ListPath
     $saved=Get-CampusBackup $Record
-    $same=$cfg.body -ceq $body -and $cfg.enable_system_proxy -ceq 'true' -and $cfg.proxy_auto_config -ceq 'true'
+    $system=if ($Switched) {'false'} else {'true'}
+    $same=$cfg.body -ceq $body -and $cfg.enable_system_proxy -ceq $system -and $cfg.proxy_auto_config -ceq 'true'
     $ini=Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
     $url=[string]$ini.AutoConfigURL
     if ($url -cnotmatch '^http://127\.0\.0\.1:([0-9]{1,5})/commands/pac$') {throw 'Windows 尚未加载 Clash 本机 PAC 地址。'}
